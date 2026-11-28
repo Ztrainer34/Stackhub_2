@@ -18,9 +18,9 @@ export function HomeHero({ chips }: { chips: ChipTool[] }) {
           data-testid="landing-hero"
           className="text-4xl font-bold leading-[1.05] tracking-tight sm:text-6xl"
         >
-          Discover the best GTM tools and playbooks
+          Find the tools and playbooks you need
         </h1>
-        <p className="text-lg text-muted-foreground">Show and tell for GTMs.</p>
+        <p className="text-[2rem] text-muted-foreground">Show and tell for GTMs.</p>
 
         <div className="mt-2 flex flex-wrap justify-center gap-3">
           <Link
