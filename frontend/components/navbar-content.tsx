@@ -24,6 +24,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HOME_ROUTES, SHOW_STACKS_LINKS } from "@/lib/home/config";
 import { SearchForm } from "./search-form";
 import { MobileNavbar } from "./mobile-navbar";
 import { useNavbarTabs } from "./navbar-tabs-context";
@@ -79,6 +80,11 @@ export default function NavBarContent({ user }: NavBarContentProps) {
           
           {/* Desktop Menu */}
           <div className="hidden md:flex flex-1 items-center justify-end gap-3">
+            {SHOW_STACKS_LINKS && (
+              <Link href={HOME_ROUTES.stacks}>
+                <Button variant="ghost">Stacks</Button>
+              </Link>
+            )}
             <SearchForm />
             <Link href="/new">
               <Button variant="ghost" className="w-10">

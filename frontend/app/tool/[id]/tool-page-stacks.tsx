@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ToolLogo } from "@/components/tool-logo";
 import { UserAvatar } from "@/components/user-avatar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tool } from "@/lib/tool";
+import { Tool, toolSlug } from "@/lib/tool";
 import { useToolStacks } from "@/lib/queries/use-tool-page";
 import { cn } from "@/lib/utils";
 
@@ -84,11 +84,13 @@ export function ToolPageStacks({ tool }: { tool: Tool }) {
         </div>
       )}
 
-      {/* TODO: link to Explore stacks filtered on this tool once that page exists. */}
       {total > people.length && (
-        <p className="text-sm text-muted-foreground">
-          And {total - people.length} more {total - people.length === 1 ? "person" : "people"}.
-        </p>
+        <Link
+          href={`/stacks?tool=${encodeURIComponent(toolSlug(tool.name) || tool.id)}`}
+          className="inline-block text-sm font-medium text-primary hover:underline"
+        >
+          Explore all {total} stacks with {tool.name}
+        </Link>
       )}
     </section>
   );

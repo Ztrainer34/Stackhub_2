@@ -185,9 +185,17 @@ has at most 3 subcategories (`maxToolCategories`), ordered by
   a hard-coded tree. Pure ranking logic is `frontend/lib/rankings/ranking.ts`.
 - The public pages have the same look as the rest of the app (white, the app
   font, shadcn tokens): no theme or fonts of their own.
-- `SHOW_STACKS_LINKS` (`lib/home/config.ts`) is false until a `/stacks` page
-  exists: it hides the "Stacks" nav link and "Explore stacks" button and turns the
-  rankings' "in stacks" numbers and "+N" into plain text.
+- `SHOW_STACKS_LINKS` (`lib/home/config.ts`) turns on the links to Explore
+  stacks (`/stacks`): the "Stacks" nav link, the "Explore stacks" button and the
+  rankings' "in stacks" numbers and "+N".
+- **Explore stacks** (`GET /stacks/explore`, `ExploreStacks` in `query.sql`)
+  searches the active stack by default and the old stack when asked (`in=`). It
+  does not search Saved for later (the watchlist): profiles called that list
+  private until Nov 2026. `savedListIsPublic` (backend) and
+  `SHOW_SAVED_FOR_LATER` (`frontend/lib/stacks/config.ts`) flip together, and
+  turning them on is the owner's decision. `profiles.is_company` (migration
+  `20261127120000`) is set by hand, never over HTTP; apply that migration before
+  the backend.
 
 ## Frontend
 

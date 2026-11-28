@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { SearchForm } from "./search-form";
 import { StackHubLogo } from "./stackhub-logo";
+import { HOME_ROUTES, SHOW_STACKS_LINKS } from "@/lib/home/config";
 import { User } from "@/lib/user";
 
 interface MobileNavbarProps {
@@ -62,6 +63,16 @@ export function MobileNavbar({ user }: MobileNavbarProps) {
                   <Plus className="h-4 w-4" />
                   <span>Create post</span>
                 </Link>
+                {SHOW_STACKS_LINKS && (
+                  <Link
+                    href={HOME_ROUTES.stacks}
+                    className="flex items-center gap-3 p-3 rounded-lg hover:bg-accent transition-colors"
+                    onClick={() => setIsOpen(false)}
+                  >
+                    <Layers className="h-4 w-4" />
+                    <span>Stacks</span>
+                  </Link>
+                )}
               </div>
               
               {user ? (

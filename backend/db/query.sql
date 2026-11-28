@@ -1945,6 +1945,187 @@ FROM base b
 ORDER BY (b.post_count > 0) DESC, b.is_claimed DESC, b.follower_count DESC, b.tool_count DESC, b.username ASC
 LIMIT sqlc.arg(page_limit);
 
+-- name: ExploreStacks :many
+-- Explore stacks (/stacks). One row per person or company page, with the total
+-- for pagination. A "condition" is a tool (tool_ids) or any visible tool in a
+-- subcategory (category_ids). With conditions, a profile matches when ONE of
+-- the searched lists (lists: active, saved = watchlist, old) meets them: all of
+-- them (match_all) or at least one. matched_lists names those lists, in the
+-- order active, saved, old. Without conditions, everyone with a visible tool in
+-- their active stack matches. tool_count is the active stack (visible tools);
+-- tools is the first matched list (or the active stack): matching tools first
+-- (hit = true), visible tools only plus hidden ones that match, at most 6;
+-- shown_count counts that list the same way.
+-- updated_at is the last tool added to the active stack (removals do not count).
+-- sort: match (default), playbooks, updated, size.
+-- The page is cut in `paged` first, so shown_count and tools are computed only
+-- for the rows returned.
+WITH
+  items AS (
+    SELECT si.profile_id, 'active'::text AS list, si.tool_id FROM stack_items si
+    UNION ALL
+    SELECT wi.profile_id, 'saved'::text AS list, wi.tool_id FROM watchlist_items wi
+    UNION ALL
+    SELECT oi.profile_id, 'old'::text AS list, oi.tool_id FROM old_stack_items oi
+  ),
+  hits AS (
+    SELECT
+      i.profile_id,
+      i.list,
+      i.tool_id,
+      (i.tool_id = ANY(sqlc.arg(tool_ids)::uuid[])) AS tool_hit,
+      t.hidden_at IS NULL AS visible
+    FROM items i
+    JOIN tools t ON t.id = i.tool_id
+  ),
+  list_scores AS (
+    SELECT c.profile_id, c.list, COUNT(DISTINCT c.cond)::int AS met
+    FROM (
+      SELECT h.profile_id, h.list, h.tool_id::text AS cond
+      FROM hits h
+      WHERE h.tool_hit
+      UNION ALL
+      SELECT h.profile_id, h.list, 'category:' || tc.category_id::text AS cond
+      FROM hits h
+      JOIN tool_categories tc ON tc.tool_id = h.tool_id
+      WHERE h.visible AND tc.category_id = ANY(sqlc.arg(category_ids)::int[])
+    ) c
+    WHERE c.list = ANY(sqlc.arg(lists)::text[])
+    GROUP BY c.profile_id, c.list
+  ),
+  matched AS (
+    SELECT
+      ls.profile_id,
+      MAX(ls.met)::int AS best_met,
+      array_agg(ls.list ORDER BY CASE ls.list WHEN 'active' THEN 0 WHEN 'saved' THEN 1 ELSE 2 END)::text[] AS lists
+    FROM list_scores ls
+    WHERE cardinality(sqlc.arg(tool_ids)::uuid[]) + cardinality(sqlc.arg(category_ids)::int[]) > 0
+      AND CASE WHEN sqlc.arg(match_all)::boolean
+            THEN ls.met = cardinality(sqlc.arg(tool_ids)::uuid[]) + cardinality(sqlc.arg(category_ids)::int[])
+            ELSE ls.met >= 1
+          END
+    GROUP BY ls.profile_id
+  ),
+  stack_sizes AS (
+    SELECT si.profile_id, COUNT(*)::int AS tool_count, MAX(si.added_at)::timestamptz AS updated_at
+    FROM stack_items si
+    JOIN tools t ON t.id = si.tool_id AND t.hidden_at IS NULL
+    GROUP BY si.profile_id
+  ),
+  base AS (
+    SELECT
+      p.id,
+      p.username,
+      p.display_name,
+      p.bio,
+      p.avatar_url,
+      p.is_company,
+      COALESCE(ss.tool_count, 0)::int AS tool_count,
+      ss.updated_at,
+      (
+        SELECT COUNT(*)::int FROM posts po
+        WHERE po.author_id = p.id
+          AND po.is_published
+          AND NOT EXISTS (
+            SELECT 1 FROM tool_tickets tt
+            WHERE tt.post_id = po.id AND tt.status IN ('pending', 'rejected')
+          )
+      ) AS post_count,
+      COALESCE(m.lists, '{}'::text[])::text[] AS matched_lists,
+      COALESCE(m.best_met, 0)::int AS best_met
+    FROM profiles p
+    LEFT JOIN stack_sizes ss ON ss.profile_id = p.id
+    LEFT JOIN matched m ON m.profile_id = p.id
+    WHERE p.username <> ALL(sqlc.arg(excluded)::text[])
+      AND CASE WHEN cardinality(sqlc.arg(tool_ids)::uuid[]) + cardinality(sqlc.arg(category_ids)::int[]) = 0
+            THEN COALESCE(ss.tool_count, 0) >= 1
+            ELSE m.profile_id IS NOT NULL
+          END
+      AND (sqlc.arg(profile_type)::text = ''
+           OR (sqlc.arg(profile_type)::text = 'company' AND p.is_company)
+           OR (sqlc.arg(profile_type)::text = 'person' AND NOT p.is_company))
+      AND COALESCE(ss.tool_count, 0) BETWEEN sqlc.arg(min_tools)::int AND sqlc.arg(max_tools)::int
+      AND (sqlc.arg(search)::text = ''
+           OR p.username ILIKE '%' || sqlc.arg(search)::text || '%'
+           OR p.display_name ILIKE '%' || sqlc.arg(search)::text || '%'
+           OR EXISTS (
+             SELECT 1 FROM stack_items s4
+             JOIN tools t4 ON t4.id = s4.tool_id AND t4.hidden_at IS NULL
+             WHERE s4.profile_id = p.id AND t4.name ILIKE '%' || sqlc.arg(search)::text || '%'
+           ))
+  ),
+  paged AS (
+    SELECT
+      b.*,
+      COALESCE(b.matched_lists[1], 'active')::text AS shown_list,
+      COUNT(*) OVER () AS total_count
+    FROM base b
+    ORDER BY
+      CASE WHEN sqlc.arg(sort)::text = 'playbooks' THEN b.post_count END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(sort)::text = 'updated' THEN b.updated_at END DESC NULLS LAST,
+      CASE WHEN sqlc.arg(sort)::text = 'size' THEN b.tool_count END DESC NULLS LAST,
+      b.best_met DESC,
+      cardinality(b.matched_lists) DESC,
+      b.post_count DESC,
+      b.tool_count DESC,
+      b.username ASC
+    LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset)
+  ),
+  -- The shown list of each returned row, read in one pass. The card columns
+  -- below scan only this: scanning all of `hits` once per card made a request
+  -- cost rows x all list items.
+  shown AS (
+    SELECT h.profile_id, h.tool_id, h.tool_hit, h.visible
+    FROM paged pg
+    JOIN hits h ON h.profile_id = pg.id AND h.list = pg.shown_list
+  )
+SELECT
+  s.id,
+  s.username,
+  s.display_name,
+  s.bio,
+  s.avatar_url,
+  s.is_company,
+  s.tool_count,
+  s.updated_at,
+  s.post_count,
+  s.matched_lists,
+  s.shown_list,
+  (
+    SELECT COUNT(*)::int FROM shown h2
+    WHERE h2.profile_id = s.id AND (h2.visible OR h2.tool_hit)
+  ) AS shown_count,
+  COALESCE((
+    SELECT jsonb_agg(
+      jsonb_build_object('id', x.id, 'name', x.name, 'logo_url', x.logo_url, 'hit', x.hit)
+      ORDER BY x.hit DESC, x.name ASC)
+    FROM (
+      SELECT t5.id, t5.name, COALESCE(t5.logo_url, '') AS logo_url, hx.hit
+      FROM shown h5
+      JOIN tools t5 ON t5.id = h5.tool_id
+      CROSS JOIN LATERAL (
+        SELECT (h5.tool_hit OR (h5.visible AND EXISTS (
+          SELECT 1 FROM tool_categories tc5
+          WHERE tc5.tool_id = h5.tool_id AND tc5.category_id = ANY(sqlc.arg(category_ids)::int[])
+        ))) AS hit
+      ) hx
+      WHERE h5.profile_id = s.id AND (h5.visible OR hx.hit)
+      ORDER BY hx.hit DESC, t5.name ASC
+      LIMIT 6
+    ) x
+  ), '[]'::jsonb)::jsonb AS tools,
+  s.total_count
+FROM paged s
+ORDER BY
+  CASE WHEN sqlc.arg(sort)::text = 'playbooks' THEN s.post_count END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort)::text = 'updated' THEN s.updated_at END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort)::text = 'size' THEN s.tool_count END DESC NULLS LAST,
+  s.best_met DESC,
+  cardinality(s.matched_lists) DESC,
+  s.post_count DESC,
+  s.tool_count DESC,
+  s.username ASC;
+
 -- name: GetTrendingPosts :many
 -- Published playbooks and comparisons with the most stars in the last `days`
 -- days, then the most recently published. Stars from before post_stars.created_at

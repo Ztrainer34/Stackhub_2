@@ -17,11 +17,7 @@ export const SHOW_LATER = false;
 export const DEFAULT_SORT = "stacks" as const;
 export const DEFAULT_DIR = "desc" as const;
 
-/**
- * Site URLs used by the rankings.
- * The /stacks filter does not exist yet (the Explore stacks page is not built):
- * the links to it are switched off by SHOW_STACKS_LINKS in lib/home/config.ts.
- */
+/** Site URLs used by the rankings. The links to /stacks are switched by SHOW_STACKS_LINKS in lib/home/config.ts. */
 export const ROUTES = {
   rankings: "/rankings",
   profile: (username: string) => `/${username}`,
