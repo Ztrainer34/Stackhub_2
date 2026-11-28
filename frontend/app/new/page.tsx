@@ -1,8 +1,15 @@
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
 import { ReactNode } from "react";
 import { PostCreationForm } from "./form";
 import { Separator } from "@radix-ui/react-select";
 import { getServerAuthState } from "@/lib/auth-server";
 import { redirect } from "next/navigation";
+
+export const metadata: Metadata = {
+  title: "New post | StackHub",
+  robots: NOINDEX,
+};
 
 function TypographyH1({ children }: { children: ReactNode }) {
   return (

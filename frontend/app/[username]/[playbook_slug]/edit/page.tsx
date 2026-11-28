@@ -1,9 +1,16 @@
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
 import { getPost, getPostDraftContent } from "@/lib/post";
 import { notFound, redirect } from "next/navigation";
 import { getServerAuthState } from "@/lib/auth-server";
 import DynamicEditor from "./DynamicEditor";
 import { createClient } from "@/utils/supabase/server";
 import { to } from "@/lib/error-handling";
+
+export const metadata: Metadata = {
+  title: "Edit post | StackHub",
+  robots: NOINDEX,
+};
 
 export default async function EditorPage({
   params,

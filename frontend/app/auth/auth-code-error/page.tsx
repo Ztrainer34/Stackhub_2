@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
 import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "Sign-in error | StackHub",
+  robots: NOINDEX,
+};
 
 export default function AuthCodeError() {
   return (

@@ -8,6 +8,7 @@ import { getServerAuthState } from "@/lib/auth-server";
 import { Toaster } from "@/components/ui/sonner";
 import { SiteFooter } from "@/components/site-footer";
 import { DEFAULT_OG_IMAGE } from "@/lib/og";
+import { HOME_TITLE, SITE_DESCRIPTION, SITE_URL } from "@/lib/seo";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -21,14 +22,19 @@ const geistMono = Geist_Mono({
 
 // Favicons come from the file conventions in this folder: favicon.ico,
 // icon.svg (switches colours with the browser's dark mode) and apple-icon.png.
+//
+// The fallback for any page that sets no text of its own. Every public page
+// should set its own: see lib/seo.ts. openGraph carries no title or
+// description, so a shared link shows the page's own <title> and description
+// instead of the homepage's.
 export const metadata: Metadata = {
-  metadataBase: new URL("https://stackhub.me"),
-  title: "StackHub",
-  description: "Show and Tell for Marketeers",
+  metadataBase: new URL(SITE_URL),
+  title: HOME_TITLE,
+  description: SITE_DESCRIPTION,
   openGraph: {
     siteName: "StackHub",
-    title: "StackHub",
-    description: "Show and Tell for Marketeers",
+    type: "website",
+    locale: "en_US",
     images: [DEFAULT_OG_IMAGE],
   },
   twitter: {

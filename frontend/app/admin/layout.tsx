@@ -1,8 +1,15 @@
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
 import { getServerAuthState } from "@/lib/auth-server";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Tickets, Home } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Admin | StackHub",
+  robots: NOINDEX,
+};
 
 interface AdminLayoutProps {
   children: React.ReactNode;

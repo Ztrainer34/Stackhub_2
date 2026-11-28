@@ -6,7 +6,7 @@ import { ArrowRight, Users, Building2, UserSearch, Wrench } from "lucide-react";
 export const metadata: Metadata = {
   title: "About | StackHub",
   description:
-    "StackHub is where GTM people show their tool stack and learn from everyone else's.",
+    "StackHub is where GTM people show their tool stack and learn from everyone else's. Share your stack, publish playbooks and see what works for other pros.",
 };
 
 // Not a LegalDoc: that component carries a nav across privacy, terms and

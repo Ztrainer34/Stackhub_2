@@ -1,8 +1,16 @@
+import type { Metadata } from "next";
 import { getServerAuthState } from "@/lib/auth-server";
 import { getRecommendedTopPosts, getPopularTools } from "@/lib/homepage";
 import HomepageContent from "@/components/homepage-content";
 import { LandingPage } from "@/components/home/landing-page";
 import { createClient } from "@/utils/supabase/server";
+import { HOME_TITLE, SITE_DESCRIPTION } from "@/lib/seo";
+
+export const metadata: Metadata = {
+  title: HOME_TITLE,
+  description: SITE_DESCRIPTION,
+  alternates: { canonical: "/" },
+};
 
 export default async function HomePage() {
   const authState = await getServerAuthState();

@@ -17,6 +17,10 @@ var excludedUsernames = []string{
 	"hadi2",
 	"test1",
 	"lfiorini",
+	"demo_growth",
+	"demo_ops",
+	"demo_gtm",
+	"bob",
 }
 
 // ExcludedUsernames returns a fresh copy of the excluded usernames, to pass as

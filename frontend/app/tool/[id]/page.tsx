@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { cache } from "react";
-import { Tool, getTool } from "@/lib/tool";
+import { Tool, getTool, toolHref } from "@/lib/tool";
+import { DEFAULT_OG_IMAGE } from "@/lib/og";
+import { NOINDEX, toolDescription, toolTitle } from "@/lib/seo";
 import { createClient } from "@/utils/supabase/server";
 import { HydrationBoundary, QueryClient, dehydrate } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
@@ -28,8 +30,18 @@ export async function generateMetadata({
   const { id } = await params;
   try {
     const tool = await loadTool(id);
-    // A hidden tool keeps its page for old links, but leaves search engines.
-    return tool.is_hidden ? { robots: { index: false, follow: true } } : {};
+    const title = toolTitle(tool.name);
+    const description = toolDescription(tool);
+    // Old links by UUID or a stale slug all point to the name's slug.
+    const url = toolHref(tool);
+    return {
+      title,
+      description,
+      alternates: { canonical: url },
+      openGraph: { title, description, url, images: [DEFAULT_OG_IMAGE] },
+      // A hidden tool keeps its page for old links, but leaves search engines.
+      ...(tool.is_hidden ? { robots: NOINDEX } : {}),
+    };
   } catch {
     return NOT_FOUND_METADATA;
   }

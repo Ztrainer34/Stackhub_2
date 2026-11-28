@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Users } from "lucide-react";
 import { getTopRecommendedUsers } from "@/lib/user";
 import { getServerAuthState } from "@/lib/auth-server";
@@ -5,6 +6,13 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import CommunitySearch from "./community-search";
 import RecommendedUsersGrid, { type RecommendedUser } from "./recommended-users-grid";
+
+// Signed-in only, so search engines never see it: the text is for the tab and
+// shared links.
+export const metadata: Metadata = {
+  title: "GTM pros and their tool stacks | StackHub",
+  description: "Find GTM and marketing pros to follow and see what's in their stack.",
+};
 
 async function RecommendedUsersSection() {
   const supabase = await createClient();

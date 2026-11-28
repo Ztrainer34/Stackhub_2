@@ -20,6 +20,7 @@ import { PostTools } from "@/components/post-tools";
 import { Clock } from "lucide-react";
 import { formatUpdatedDate } from "@/lib/format-updated-date";
 import type { Metadata } from "next";
+import { fitDescription, postFallbackDescription, profileName } from "@/lib/seo";
 
 export async function generateMetadata({
   params,
@@ -43,7 +44,9 @@ export async function generateMetadata({
   const post = postResponse.post;
 
   const title = `${post.name} by ${author.username} | StackHub`;
-  const description = post.description || `A ${post.type.toLowerCase()} by ${author.username} on StackHub`;
+  const description = post.description
+    ? fitDescription(post.description)
+    : postFallbackDescription(post, profileName(author));
   const url = `https://stackhub.me/${username}/${playbook_slug}`;  // const imageUrl = await userAvatarUrl(author);
 
   return {

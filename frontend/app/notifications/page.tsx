@@ -1,6 +1,13 @@
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
 import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import NotificationsList from "@/components/notifications-list";
+
+export const metadata: Metadata = {
+  title: "Notifications | StackHub",
+  robots: NOINDEX,
+};
 
 export default async function NotificationsPage() {
   try {
