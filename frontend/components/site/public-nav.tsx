@@ -5,14 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, Search, X } from "lucide-react";
 
-import { HOME_ROUTES, SHOW_RANKING_LINKS, SHOW_STACKS_LINKS } from "@/lib/home/config";
-
-const LINKS = [
-  { href: HOME_ROUTES.tools, label: "Tools" },
-  ...(SHOW_RANKING_LINKS ? [{ href: HOME_ROUTES.rankings, label: "Rankings" }] : []),
-  { href: HOME_ROUTES.playbooks, label: "PB" },
-  ...(SHOW_STACKS_LINKS ? [{ href: HOME_ROUTES.stacks, label: "Stacks" }] : []),
-];
+import { HOME_ROUTES } from "@/lib/home/config";
+import { NAV_LINKS } from "./nav-links";
 
 /**
  * Plain GET to /search, works without JS. Without t=post the search page sends
@@ -81,7 +75,7 @@ export function PublicNav() {
   return (
     <>
       <nav aria-label="Main" className="hidden items-center gap-6 text-sm font-medium text-muted-foreground md:flex">
-        {LINKS.map((l) => (
+        {NAV_LINKS.map((l) => (
           <Link key={l.href} href={l.href} className="hover:text-foreground">
             {l.label}
           </Link>
@@ -141,7 +135,7 @@ export function PublicNav() {
           aria-label="Mobile"
           className="absolute inset-x-0 top-full z-50 border-b bg-background px-4 pb-4 shadow-sm md:hidden"
         >
-          {[...LINKS, { href: HOME_ROUTES.login, label: "Log in" }].map((l) => (
+          {[...NAV_LINKS, { href: HOME_ROUTES.login, label: "Log in" }].map((l) => (
             <Link key={l.label} href={l.href} className="block border-b py-3 font-medium last:border-b-0">
               {l.label}
             </Link>
