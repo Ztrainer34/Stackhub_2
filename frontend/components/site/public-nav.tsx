@@ -38,7 +38,7 @@ function SearchField({ id, className, autoFocus }: { id: string; className?: str
 
 /**
  * Header content for LOGGED-OUT visitors, on every page:
- * Tools | Rankings | PB | Stacks .......... [search] Log in | Add your stack
+ * Tools | Rankings | Playbooks | Stacks .......... [search] Log in | Add your stack
  * Below `md` (768px) the links and Log in move into a menu button. Below `lg`
  * (1024px) the search field becomes an icon that opens it under the header.
  *

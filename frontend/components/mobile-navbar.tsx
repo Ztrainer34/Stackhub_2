@@ -114,7 +114,7 @@ export function MobileNavbar({ user }: MobileNavbarProps) {
                     onClick={() => setIsOpen(false)}
                   >
                     <BookOpen className="h-4 w-4" />
-                    <span>Playbooks</span>
+                    <span>My playbooks</span>
                   </Link>
                   <Link
                     href={`/${user.username}?tab=comparisons`}
