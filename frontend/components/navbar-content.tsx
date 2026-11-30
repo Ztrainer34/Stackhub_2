@@ -108,7 +108,7 @@ export default function NavBarContent({ user }: NavBarContentProps) {
                   </Link>
                   <Link href={`/${user.username}?tab=playbooks`}>
                     <DropdownMenuItem>
-                      <BookOpen /> Playbooks
+                      <BookOpen /> My playbooks
                     </DropdownMenuItem>
                   </Link>
                   <Link href={`/${user.username}?tab=comparisons`}>
