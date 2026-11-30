@@ -49,11 +49,11 @@ export const HOME_CATEGORY_SLUGS = [
 export const SHOW_RANKING_LINKS = true;
 
 /**
- * The Explore stacks page (/stacks) does not exist yet. While this is false the
- * "Stacks" nav link and the "Explore stacks" button are hidden, and in the
- * rankings the "in stacks" numbers and the Used by "+N" are plain text.
+ * Links to the Explore stacks page (/stacks): the "Stacks" nav link, the
+ * "Explore stacks" button, and in the rankings the "in stacks" numbers and the
+ * Used by "+N". Set to false to hide them again (they become plain text).
  */
-export const SHOW_STACKS_LINKS = false;
+export const SHOW_STACKS_LINKS = true;
 
 /** Site URLs used on the homepage. */
 export const HOME_ROUTES = {
@@ -62,7 +62,7 @@ export const HOME_ROUTES = {
   tool: (slug: string) => `/tool/${encodeURIComponent(slug)}`,
   profile: (username: string) => `/${username}`,
   post: (username: string, slug: string) => `/${username}/${slug}`,
-  stacks: "/stacks", // Explore stacks page: not built yet
+  stacks: "/stacks",
   playbooks: "/playbooks",
   tools: "/tools",
   rankings: "/rankings",

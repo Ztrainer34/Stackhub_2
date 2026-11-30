@@ -186,6 +186,7 @@ type Profile struct {
 	AvatarUrl             pgtype.Text        `json:"avatar_url"`
 	FocusAreas            []string           `json:"focus_areas"`
 	OnboardingCompletedAt pgtype.Timestamptz `json:"onboarding_completed_at"`
+	IsCompany             bool               `json:"is_company"`
 }
 
 type StackItem struct {

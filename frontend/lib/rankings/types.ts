@@ -55,7 +55,7 @@ export type ToolStatsRow = {
   stacks: number;
   /** Published posts (playbooks + comparisons) tagged with the tool. */
   playbooks: number;
-  /** People who saved the tool for later (private list: only this total is shown, never who). */
+  /** People who saved the tool for later. The rankings show only this total. */
   savedForLater: number;
   /** Stacks gained minus stacks lost, last 30 days. Only used when SHOW_LATER is on. */
   trend30d: number | null;

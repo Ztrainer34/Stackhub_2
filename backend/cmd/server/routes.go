@@ -255,6 +255,8 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		// (curation.ExcludedUsernames).
 		r.Get("/rankings/tools", toolAPI.GetRankingTools)
 		r.Get("/stacks/featured", stackAPI.GetFeaturedStacks)
+		// Explore stacks (/stacks): people filtered by the tools in their stacks.
+		r.Get("/stacks/explore", stackAPI.ExploreStacks)
 
 		// Homepage routes
 		r.Get("/homepage/top-categories", categoryAPI.GetTopCategories)

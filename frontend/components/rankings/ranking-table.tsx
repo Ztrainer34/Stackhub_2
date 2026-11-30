@@ -174,7 +174,7 @@ export function RankingTable({ result, params, basePath }: Props) {
                   </td>
                   {SHOW_LATER && <td className={`px-3 py-3.5 font-semibold ${trend.cls}`}>{trend.text}</td>}
                   {SHOW_LATER && <td className="px-3 py-3.5">{formatKept(t.keptRate)}</td>}
-                  {/* Total only. "Save for later" is private, so this number is not a link. */}
+                  {/* Total only, so this number is not a link. */}
                   <td className="px-3 py-3.5 font-semibold">{t.savedForLater}</td>
                   <td className="px-3 py-3.5">
                     <UsedBy users={t.usedBy} totalStacks={t.stacks} toolName={t.name} toolId={t.id} />

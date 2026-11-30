@@ -29,6 +29,7 @@ import { MobileNavbar } from "./mobile-navbar";
 import { useNavbarTabs } from "./navbar-tabs-context";
 import NotificationBell from "./notification-bell";
 import { PublicNav } from "./site/public-nav";
+import { NAV_LINKS } from "./site/nav-links";
 
 interface User {
   id: string;
@@ -76,9 +77,18 @@ export default function NavBarContent({ user }: NavBarContentProps) {
           
           {/* Mobile Menu Button */}
           <MobileNavbar user={user} />
-          
+
+          {/* The site's sections, as in the logged-out header. */}
+          <nav aria-label="Main" className="mr-4 hidden items-center gap-4 text-sm font-medium text-muted-foreground md:flex lg:gap-6">
+            {NAV_LINKS.map((l) => (
+              <Link key={l.href} href={l.href} className="hover:text-foreground">
+                {l.label}
+              </Link>
+            ))}
+          </nav>
+
           {/* Desktop Menu */}
-          <div className="hidden md:flex flex-1 items-center justify-end gap-3">
+          <div className="hidden md:flex min-w-0 flex-1 items-center justify-end gap-3">
             <SearchForm />
             <Link href="/new">
               <Button variant="ghost" className="w-10">
@@ -126,6 +136,14 @@ export default function NavBarContent({ user }: NavBarContentProps) {
                       <Wrench /> Tools followed
                     </DropdownMenuItem>
                   </Link>
+                  <DropdownMenuSeparator />
+                  {NAV_LINKS.map((l) => (
+                    <DropdownMenuItem key={l.href} asChild>
+                      <Link href={l.href}>
+                        <l.icon /> {l.label}
+                      </Link>
+                    </DropdownMenuItem>
+                  ))}
                   <DropdownMenuSeparator />
                   <Link href={"/settings"}>
                     <DropdownMenuItem>

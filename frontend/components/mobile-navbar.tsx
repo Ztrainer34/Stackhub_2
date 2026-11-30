@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { SearchForm } from "./search-form";
 import { StackHubLogo } from "./stackhub-logo";
+import { NAV_LINKS } from "./site/nav-links";
 import { User } from "@/lib/user";
 
 interface MobileNavbarProps {
@@ -51,8 +52,8 @@ export function MobileNavbar({ user }: MobileNavbarProps) {
               <SearchForm />
             </div>
             
-            {/* Navigation */}
-            <div className="flex-1 p-4 space-y-4">
+            {/* Navigation: scrolls, the list is taller than a phone screen. */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
               <div className="space-y-2">
                 <Link
                   href="/new"
@@ -63,7 +64,22 @@ export function MobileNavbar({ user }: MobileNavbarProps) {
                   <span>Create post</span>
                 </Link>
               </div>
-              
+
+              {/* The site's sections, between two lines. */}
+              <div className="space-y-2 border-y py-3">
+                {NAV_LINKS.map((l) => (
+                  <Link
+                    key={l.href}
+                    href={l.href}
+                    className="flex items-center gap-3 p-3 rounded-lg hover:bg-accent transition-colors"
+                    onClick={() => setIsOpen(false)}
+                  >
+                    <l.icon className="h-4 w-4" />
+                    <span>{l.label}</span>
+                  </Link>
+                ))}
+              </div>
+
               {user ? (
                 <div className="space-y-2">
                   <div className="flex items-center gap-3 p-3 rounded-lg bg-accent/50">
