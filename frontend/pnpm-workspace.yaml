@@ -10,5 +10,6 @@
 # `pnpm dev` never starts.
 allowBuilds:
   '@parcel/watcher': true
+  core-js: false
   sharp: true
   unrs-resolver: true
