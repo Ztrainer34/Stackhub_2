@@ -165,6 +165,8 @@ func (h *Handler) PublishPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.notifySearchEngines(r.Context(), userID, id)
+
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -216,6 +218,10 @@ func (h *Handler) RenamePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The old address redirects after a rename: search engines are told about
+	// both, and only for a public post.
+	oldPath, published, notify := h.publicPath(r.Context(), userID, id)
+
 	// Generate new slug from name
 	newSlug := NameToSlug(form.Name)
 
@@ -236,6 +242,12 @@ func (h *Handler) RenamePost(w http.ResponseWriter, r *http.Request) {
 		log.Println(err)
 		http.Error(w, "Failed to rename post", http.StatusInternalServerError)
 		return
+	}
+
+	if notify && published {
+		if newPath, _, ok := h.publicPath(r.Context(), userID, id); ok && newPath != oldPath {
+			h.IndexNow.Notify(oldPath, newPath)
+		}
 	}
 
 	// Return the new slug for frontend to redirect if needed
@@ -290,6 +302,9 @@ func (h *Handler) UnpublishPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Read before the change: the page only leaves search if it was public.
+	path, wasPublished, notify := h.publicPath(r.Context(), userID, id)
+
 	params := db.UnpublishPostParams{
 		ID:       id,
 		AuthorID: userID,
@@ -304,6 +319,10 @@ func (h *Handler) UnpublishPost(w http.ResponseWriter, r *http.Request) {
 		log.Println(err)
 		http.Error(w, "Could not unpublish post", http.StatusBadRequest)
 		return
+	}
+
+	if notify && wasPublished {
+		h.IndexNow.Notify(path)
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -357,6 +376,9 @@ func (h *Handler) DeletePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Read before the row is gone: the page only leaves search if it was public.
+	path, wasPublished, notify := h.publicPath(r.Context(), userID, id)
+
 	params := db.DeletePostParams{
 		ID:       id,
 		AuthorID: userID,
@@ -372,6 +394,10 @@ func (h *Handler) DeletePost(w http.ResponseWriter, r *http.Request) {
 		log.Println(err)
 		http.Error(w, "Could not delete post", http.StatusBadRequest)
 		return
+	}
+
+	if notify && wasPublished {
+		h.IndexNow.Notify(path)
 	}
 
 	w.WriteHeader(http.StatusOK)

@@ -189,6 +189,16 @@ has at most 3 subcategories (`maxToolCategories`), ordered by
   exists: it hides the "Stacks" nav link and "Explore stacks" button and turns the
   rankings' "in stacks" numbers and "+N" into plain text.
 
+## IndexNow (Bing, Yandex and others; not Google)
+
+- The key is `frontend/public/<key>.txt` (public, not a secret). The backend's
+  `INDEXNOW_KEY` on the VPS must be the same value.
+- `pkg/indexnow` queues URLs and sends them in batches from a goroutine. The post
+  handlers notify on publish, unpublish, rename (old and new URL) and delete,
+  only for public posts and never for `curation.ExcludedUsernames()` authors.
+- Tools, profiles and rankings are not pinged automatically: run
+  `frontend/scripts/indexnow-submit.mjs` (dry run, then `APPLY=1`; `URLS=` for a few).
+
 ## Frontend
 
 - Pre-flight before calling work done: `npx tsc --noEmit`, `npx next lint`,
@@ -208,7 +218,9 @@ has at most 3 subcategories (`maxToolCategories`), ordered by
 - **Backend:** `DB_CONNECTION`, `JWT_SECRET`, `SUPABASE_PROJECT_REF`,
   `RESEND_API_KEY`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`,
   `S3_SECRET_ACCESS_KEY`, `S3_BUCKET_NAME`; optional: `ADMIN_NOTIFY_EMAILS`
-  (comma-separated admin recipients of "new tool suggested" alerts; unset = off)
+  (comma-separated admin recipients of "new tool suggested" alerts; unset = off),
+  `INDEXNOW_KEY` (see IndexNow below; unset = off, and must stay unset locally),
+  `SITE_URL` (default `https://stackhub.me`)
 - **Frontend:** `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`,
   `NEXT_PUBLIC_SUPABASE_ANON_KEY` (server-only: `SUPABASE_SERVICE_ROLE_KEY`)
 - **Scripts:** `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `BRIGHTDATA_TOKEN`

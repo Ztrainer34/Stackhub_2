@@ -56,7 +56,7 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 	toolAPI := &tool.Handler{DB: app.db, Queries: app.queries, Bucket: app.bucket}
 	userAPI := &user.Handler{DB: app.db, Queries: app.queries, Mailer: app.mailer, Bucket: app.bucket}
 	onboardingAPI := &onboarding.Handler{DB: app.db, Queries: app.queries, Mailer: app.mailer}
-	postAPI := &post.Handler{DB: app.db, Queries: app.queries, Mailer: app.mailer, Bucket: app.bucket, Alerter: app.alerter}
+	postAPI := &post.Handler{DB: app.db, Queries: app.queries, Mailer: app.mailer, Bucket: app.bucket, Alerter: app.alerter, IndexNow: app.indexNow}
 
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
