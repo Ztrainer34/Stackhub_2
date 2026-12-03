@@ -3,6 +3,7 @@ import { type NextRequest } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { safeRedirectPath } from "@/lib/safe-url";
+import { authErrorPath } from "@/lib/auth-error";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -22,7 +23,8 @@ export async function GET(request: NextRequest) {
       // redirect user to specified redirect URL or root of app
       redirect(next);
     }
+    // Expired, already used, or opened by an email scanner first.
+    redirect(authErrorPath(error.code === "otp_expired" ? "expired" : "generic"));
   }
-  // redirect the user to an error page with some instructions
-  redirect("/error");
+  redirect(authErrorPath("generic"));
 }

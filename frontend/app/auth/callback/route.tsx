@@ -3,6 +3,13 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { safeRedirectPath } from "@/lib/safe-url";
+import { cookies } from "next/headers";
+import {
+  authErrorPath,
+  reasonFromExchangeError,
+  reasonFromSupabaseError,
+  type AuthErrorReason,
+} from "@/lib/auth-error";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -11,31 +18,49 @@ export async function GET(request: Request) {
   // this site, the same rule as /auth/confirm.
   const next = safeRedirectPath(searchParams.get("next"));
 
-  if (code) {
-    const supabase = await createClient();
-    const { data: session, error } = await supabase.auth.exchangeCodeForSession(code);
-    if (!error) {
-      // Following the link is what finalises an account claim. /api/claim
-      // attaches the address and mails the link, but leaves the token live so a
-      // mistyped address can be corrected; signing in is the proof that the
-      // address reaches a real person, and only then is the token spent.
-      await finaliseAccountClaim(session?.user?.id);
+  const forwardedHost = request.headers.get("x-forwarded-host"); // original origin before load balancer
+  const isLocalEnv = process.env.NODE_ENV === "development";
+  // In development there is no load balancer, so X-Forwarded-Host is ignored.
+  const base = !isLocalEnv && forwardedHost ? `https://${forwardedHost}` : origin;
+  const fail = (reason: AuthErrorReason) =>
+    NextResponse.redirect(`${base}${authErrorPath(reason)}`);
 
-      const forwardedHost = request.headers.get("x-forwarded-host"); // original origin before load balancer
-      const isLocalEnv = process.env.NODE_ENV === "development";
-      if (isLocalEnv) {
-        // we can be sure that there is no load balancer in between, so no need to watch for X-Forwarded-Host
-        return NextResponse.redirect(`${origin}${next}`);
-      } else if (forwardedHost) {
-        return NextResponse.redirect(`https://${forwardedHost}${next}`);
-      } else {
-        return NextResponse.redirect(`${origin}${next}`);
-      }
-    }
+  // Supabase refused the link before sending us here (expired, already used,
+  // eaten by an email scanner, or a cancelled Google sign-in).
+  const supabaseError = searchParams.get("error");
+  const supabaseErrorCode = searchParams.get("error_code");
+  if (supabaseError || supabaseErrorCode) {
+    return fail(reasonFromSupabaseError(supabaseError, supabaseErrorCode));
   }
 
-  // return the user to an error page with instructions
-  return NextResponse.redirect(`${origin}/auth/auth-code-error`);
+  if (!code) return fail("generic");
+
+  // The PKCE verifier is a cookie set in the browser that asked for the link.
+  // Read it before the exchange: supabase-js deletes it whether or not the
+  // exchange works. (@supabase/ssr may split it into `.0`, `.1` chunks.)
+  const cookieStore = await cookies();
+  const hasVerifier = cookieStore
+    .getAll()
+    .some((c) => /-code-verifier(\.\d+)?$/.test(c.name));
+
+  const supabase = await createClient();
+  const { data: session, error } = await supabase.auth.exchangeCodeForSession(code);
+  if (!error) {
+    // Following the link is what finalises an account claim. /api/claim
+    // attaches the address and mails the link, but leaves the token live so a
+    // mistyped address can be corrected; signing in is the proof that the
+    // address reaches a real person, and only then is the token spent.
+    await finaliseAccountClaim(session?.user?.id);
+    return NextResponse.redirect(`${base}${next}`);
+  }
+
+  // A refresh, a second click or back/forward on this page replays a code
+  // that already worked. The person is signed in: no reason to show an error.
+  const { data: current } = await supabase.auth.getUser();
+  if (current.user) return NextResponse.redirect(`${base}${next}`);
+
+  if (!hasVerifier) return fail("other-browser");
+  return fail(reasonFromExchangeError(error.code));
 }
 
 /**

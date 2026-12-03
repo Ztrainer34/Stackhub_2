@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { createClient } from "@/utils/supabase/server";
+import { authErrorPath } from "@/lib/auth-error";
 
 export async function googleLogin() {
   const supabase = await createClient();
@@ -18,7 +19,7 @@ export async function googleLogin() {
   });
 
   if (resp.error) {
-    redirect("/error");
+    redirect(authErrorPath("generic"));
   }
 
   redirect(resp.data.url);
