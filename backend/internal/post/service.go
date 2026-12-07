@@ -45,6 +45,38 @@ func isPostSlugConflict(err error) bool {
 type newPost struct {
 	form            CreatePostWithSuggestedToolsForm
 	experienceLevel pgtype.Text
+	subjectToolID   pgtype.UUID // set for alternatives posts only
+}
+
+const (
+	msgSubjectRequired   = "Alternatives posts need the tool they are alternatives to"
+	msgSubjectNotAllowed = "Only alternatives posts have a subject tool"
+	msgSubjectKept       = "Alternatives posts must keep the tool they are alternatives to"
+)
+
+// subjectFor applies the subject rule shared by creating a post and editing
+// its tools: an alternatives post has a subject, no other type has one.
+func subjectFor(postType string, subject *uuid.UUID) (pgtype.UUID, error) {
+	if postType != "alternatives" {
+		if subject != nil {
+			return pgtype.UUID{}, apperr.Invalid(msgSubjectNotAllowed)
+		}
+		return pgtype.UUID{}, nil
+	}
+	if subject == nil || *subject == uuid.Nil {
+		return pgtype.UUID{}, apperr.Invalid(msgSubjectRequired)
+	}
+	return pg.UUID(*subject), nil
+}
+
+// containsID reports whether id is in ids.
+func containsID(ids []uuid.UUID, id uuid.UUID) bool {
+	for _, x := range ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
 }
 
 // validateNewPost checks a create request and returns it trimmed, with every
@@ -69,6 +101,16 @@ func validateNewPost(form CreatePostWithSuggestedToolsForm) (newPost, error) {
 	}
 	form.SuggestedTools = suggestions
 
+	// The subject is one of the post's tools: link it if the form left it out,
+	// so it counts towards the minimum and listings by tool find the post.
+	subject, err := subjectFor(form.Type, form.SubjectToolID)
+	if err != nil {
+		return newPost{}, err
+	}
+	if subject.Valid && !containsID(form.Tools, *form.SubjectToolID) {
+		form.Tools = append([]uuid.UUID{*form.SubjectToolID}, form.Tools...)
+	}
+
 	if len(form.Tools) == 0 && len(form.SuggestedTools) == 0 {
 		return newPost{}, apperr.Invalid("Missing tools")
 	}
@@ -88,7 +130,7 @@ func validateNewPost(form CreatePostWithSuggestedToolsForm) (newPost, error) {
 		level = pgtype.Text{String: trimmed, Valid: true}
 	}
 
-	return newPost{form: form, experienceLevel: level}, nil
+	return newPost{form: form, experienceLevel: level, subjectToolID: subject}, nil
 }
 
 // cleanSuggestions normalises tool suggestions, refusing the first bad one.
@@ -120,6 +162,12 @@ func checkToolCount(postType string, total int) error {
 		// A comparison of one thing is not a comparison.
 		if total < 2 {
 			return apperr.Invalid("Comparisons require at least two tools or tool suggestions")
+		}
+	case "alternatives":
+		// The subject plus at least two alternatives: with one alternative it
+		// is a comparison.
+		if total < 3 {
+			return apperr.Invalid("Alternatives posts require the tool they replace and at least two alternatives")
 		}
 	default:
 		return apperr.Invalid("Unknown post type")
@@ -166,7 +214,7 @@ func (s postService) setTools(ctx context.Context, authorID, postID uuid.UUID, f
 	defer tx.Rollback(ctx)
 	q := db.New(tx)
 
-	postType, err := q.GetPostTypeForToolEdit(ctx, db.GetPostTypeForToolEditParams{PostID: postID, AuthorID: authorID})
+	current, err := q.GetPostTypeForToolEdit(ctx, db.GetPostTypeForToolEditParams{PostID: postID, AuthorID: authorID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperr.NotFound("Post not found")
 	} else if err != nil {
@@ -189,7 +237,19 @@ func (s postService) setTools(ctx context.Context, authorID, postID uuid.UUID, f
 	}
 	tools = uniqueIDs(tools)
 
-	if err := checkToolCount(postType, len(tools)+len(keptTickets)+len(suggestions)); err != nil {
+	// An alternatives post keeps its subject among its tools; the edit may
+	// name a new one. Other types never get one.
+	subject := current.SubjectToolID
+	if form.SubjectToolID != nil {
+		if subject, err = subjectFor(current.PostType, form.SubjectToolID); err != nil {
+			return nil, err
+		}
+	}
+	if subject.Valid && !containsID(tools, uuid.UUID(subject.Bytes)) {
+		return nil, apperr.Invalid(msgSubjectKept)
+	}
+
+	if err := checkToolCount(current.PostType, len(tools)+len(keptTickets)+len(suggestions)); err != nil {
 		return nil, err
 	}
 
@@ -202,6 +262,11 @@ func (s postService) setTools(ctx context.Context, authorID, postID uuid.UUID, f
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
 			return nil, apperr.InvalidFrom("One of those tools no longer exists", err)
 		} else if err != nil {
+			return nil, apperr.Internal("Failed to update tools", err)
+		}
+	}
+	if subject.Valid && subject != current.SubjectToolID {
+		if err := q.SetPostSubjectTool(ctx, db.SetPostSubjectToolParams{PostID: postID, SubjectToolID: subject}); err != nil {
 			return nil, apperr.Internal("Failed to update tools", err)
 		}
 	}
@@ -249,12 +314,18 @@ func (s postService) create(ctx context.Context, authorID uuid.UUID, form Create
 		Slug:            NameToSlug(p.form.Name),
 		Description:     p.form.Description,
 		ExperienceLevel: p.experienceLevel,
+		SubjectToolID:   p.subjectToolID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return db.CreatePostRow{}, apperr.UnauthorizedFrom("Unauthorized", err)
 	} else if err != nil {
 		if isPostSlugConflict(err) {
 			return db.CreatePostRow{}, apperr.Conflict(postSlugTakenMsg)
+		}
+		// Only the subject is a foreign key on this insert besides the author.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" && p.subjectToolID.Valid {
+			return db.CreatePostRow{}, apperr.InvalidFrom("That tool no longer exists", err)
 		}
 		return db.CreatePostRow{}, apperr.InvalidFrom("Failed to create post", err)
 	}

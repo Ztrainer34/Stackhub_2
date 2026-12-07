@@ -29,6 +29,8 @@ func TestValidateNewPost(t *testing.T) {
 		return out
 	}
 	type form = CreatePostWithSuggestedToolsForm
+	subject := uuid.New()
+	nilID := uuid.Nil
 
 	rejected := []struct {
 		name string
@@ -51,6 +53,14 @@ func TestValidateNewPost(t *testing.T) {
 		{"comparison of eleven", form{Type: "comparison", Name: "x", Tools: tools(11)}, "Too many tools (maximum 10)"},
 		{"combo", form{Type: "combo", Name: "x", Tools: []uuid.UUID{tool}}, "Unknown post type"},
 		{"type is case-sensitive", form{Type: "Playbook", Name: "x", Tools: []uuid.UUID{tool}}, "Unknown post type"},
+		{"alternatives without a subject", form{Type: "alternatives", Name: "x", Tools: tools(3)}, "Alternatives posts need the tool they are alternatives to"},
+		{"alternatives with the zero UUID as subject", form{Type: "alternatives", Name: "x", Tools: tools(3), SubjectToolID: &nilID}, "Alternatives posts need the tool they are alternatives to"},
+		{"subject on a playbook", form{Type: "playbook", Name: "x", Tools: []uuid.UUID{tool}, SubjectToolID: &subject}, "Only alternatives posts have a subject tool"},
+		{"subject on a comparison", form{Type: "comparison", Name: "x", Tools: tools(2), SubjectToolID: &subject}, "Only alternatives posts have a subject tool"},
+		{"alternatives: subject and one alternative", form{Type: "alternatives", Name: "x", Tools: []uuid.UUID{subject, tool}, SubjectToolID: &subject}, "Alternatives posts require the tool they replace and at least two alternatives"},
+		{"alternatives: subject only", form{Type: "alternatives", Name: "x", SubjectToolID: &subject}, "Alternatives posts require the tool they replace and at least two alternatives"},
+		{"alternatives: subject left out of tools still counts once", form{Type: "alternatives", Name: "x", Tools: []uuid.UUID{tool}, SubjectToolID: &subject}, "Alternatives posts require the tool they replace and at least two alternatives"},
+		{"alternatives of eleven with the subject added", form{Type: "alternatives", Name: "x", Tools: tools(10), SubjectToolID: &subject}, "Too many tools (maximum 10)"},
 		{"unknown experience level", form{Type: "playbook", Name: "x", Tools: []uuid.UUID{tool}, ExperienceLevel: "expert"}, "Unknown experience level"},
 	}
 	for _, c := range rejected {
@@ -67,6 +77,9 @@ func TestValidateNewPost(t *testing.T) {
 		{"playbook of one suggestion only", form{Type: "playbook", Name: "x", SuggestedTools: suggest(1)}},
 		{"comparison of a tool and a suggestion", form{Type: "comparison", Name: "x", Tools: []uuid.UUID{tool}, SuggestedTools: suggest(1)}},
 		{"comparison of ten", form{Type: "comparison", Name: "x", Tools: tools(4), SuggestedTools: suggest(6)}},
+		{"alternatives: subject and two alternatives", form{Type: "alternatives", Name: "x", Tools: append([]uuid.UUID{subject}, tools(2)...), SubjectToolID: &subject}},
+		{"alternatives: subject and two suggestions", form{Type: "alternatives", Name: "x", Tools: []uuid.UUID{subject}, SubjectToolID: &subject, SuggestedTools: suggest(2)}},
+		{"alternatives: subject only in subject_tool_id", form{Type: "alternatives", Name: "x", Tools: tools(2), SubjectToolID: &subject}},
 		{"200-character name", form{Type: "playbook", Name: strings.Repeat("é", 200), Tools: []uuid.UUID{tool}}},
 		{"1000-character goal", form{Type: "playbook", Name: "x", Description: strings.Repeat("a", 1000), Tools: []uuid.UUID{tool}}},
 	}
@@ -98,6 +111,35 @@ func TestValidateNewPost(t *testing.T) {
 		}
 		if in.Name != "  My Post  " || in.SuggestedTools[0].Name != "  New Tool " || in.SuggestedTools[0].Website != " example.com " {
 			t.Errorf("caller's form was modified: %+v", in)
+		}
+	})
+
+	t.Run("alternatives links the subject once", func(t *testing.T) {
+		alts := tools(2)
+		got, err := validateNewPost(form{Type: "alternatives", Name: "x", Tools: alts, SubjectToolID: &subject})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.form.Tools) != 3 || got.form.Tools[0] != subject {
+			t.Errorf("tools = %v; want the subject first, then the two alternatives", got.form.Tools)
+		}
+		if !got.subjectToolID.Valid || uuid.UUID(got.subjectToolID.Bytes) != subject {
+			t.Errorf("subject = %+v; want %v", got.subjectToolID, subject)
+		}
+
+		again, err := validateNewPost(form{Type: "alternatives", Name: "x", Tools: append(alts, subject), SubjectToolID: &subject})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(again.form.Tools) != 3 {
+			t.Errorf("tools = %v; the subject already listed must not be added twice", again.form.Tools)
+		}
+	})
+
+	t.Run("other types store no subject", func(t *testing.T) {
+		got, err := validateNewPost(form{Type: "comparison", Name: "x", Tools: tools(2)})
+		if err != nil || got.subjectToolID.Valid {
+			t.Errorf("comparison subject = %+v, %v; want NULL", got.subjectToolID, err)
 		}
 	})
 

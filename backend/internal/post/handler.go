@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"stackhub.com/stackhub/internal/curation"
 	"stackhub.com/stackhub/internal/httpx"
+	"stackhub.com/stackhub/internal/pg"
 	"stackhub.com/stackhub/pkg/db"
 )
 
@@ -316,6 +317,14 @@ func (h *Handler) ListPublishedPosts(w http.ResponseWriter, r *http.Request) {
 		if toolID, err := uuid.Parse(toolStr); err == nil {
 			params.UseToolFilter = true
 			params.ToolFilter = toolID
+		}
+	}
+
+	// Alternatives posts whose subject is this tool ("Alternatives to X").
+	// The chip counts are not narrowed by it: they follow the tool filter.
+	if subjectStr := r.URL.Query().Get("subject"); subjectStr != "" {
+		if subjectID, err := uuid.Parse(subjectStr); err == nil {
+			params.SubjectFilter = pg.UUID(subjectID)
 		}
 	}
 

@@ -232,6 +232,7 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		r.Get("/tool/autocomplete", toolAPI.AutocompleteTool)
 		r.Get("/tools/category/{categorySlug}", toolAPI.GetToolsByCategory)
 		r.Get("/tool/{id}/stacks", toolAPI.ListToolStacks)
+		r.Get("/tool/{id}/alternatives", toolAPI.ListSimilarTools)
 		r.Get("/category/{categorySlug}", categoryAPI.GetCategoryBySlug)
 		r.Get("/category/autocomplete", categoryAPI.AutocompleteCategory)
 
