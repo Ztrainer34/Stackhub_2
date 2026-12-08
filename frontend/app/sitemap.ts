@@ -6,6 +6,7 @@ import { parseRankingParams } from "@/lib/rankings/params";
 import { categoryHref, subcategoryHref } from "@/lib/rankings/ranking";
 import type { RankingScope } from "@/lib/rankings/types";
 import { SITE_URL } from "@/lib/seo";
+import { alternativesHref } from "@/lib/alternatives";
 
 // Built when a crawler asks, not at build time: the build cannot reach the
 // backend, and the list must follow new tools and posts. Crawlers read it a
@@ -21,13 +22,20 @@ type Entry = MetadataRoute.Sitemap[number];
 
 const url = (path: string) => `${SITE_URL}${path}`;
 
-/** Visible tools only: GET /tools already leaves hidden tools out. */
+/**
+ * Visible tools only: GET /tools already leaves hidden tools out. A tool with
+ * a category also lists its alternatives page: without one it has no similar
+ * tools, and that page asks not to be indexed until somebody writes about it.
+ */
 async function toolEntries(): Promise<Entry[]> {
   const entries: Entry[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const res = await listTools({ page, limit: PAGE_SIZE, sort: "name" });
     for (const tool of res.tools) {
       entries.push({ url: url(toolHref(tool)), lastModified: tool.updated_at, priority: 0.8 });
+      if (tool.categories?.length) {
+        entries.push({ url: url(alternativesHref(toolHref(tool))), priority: 0.6 });
+      }
     }
     if (page >= res.total_pages || res.tools.length === 0) break;
   }

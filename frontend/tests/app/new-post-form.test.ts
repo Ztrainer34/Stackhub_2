@@ -188,3 +188,33 @@ describe("formSchema multiple failures", () => {
     expect(msgs).toContain("A comparison requires at least 2 tools");
   });
 });
+
+describe("formSchema alternatives", () => {
+  const subject = uuid(99);
+
+  it("accepts a subject and 2 alternatives", () => {
+    expect(parse({ type: "alternatives", subject_tool_id: subject, tools: tools(2) }).success).toBe(true);
+  });
+
+  it("accepts a subject and 2 suggested alternatives", () => {
+    expect(
+      parse({ type: "alternatives", subject_tool_id: subject, tools: [], suggested_tools: suggestions(2) }).success
+    ).toBe(true);
+  });
+
+  it("requires the subject", () => {
+    const r = parse({ type: "alternatives", tools: tools(2) });
+    expect(paths(r)).toContain("subject_tool_id");
+    expect(messages(r)).toContain("Pick the tool these are alternatives to");
+  });
+
+  it("requires 2 alternatives, not counting the subject", () => {
+    const r = parse({ type: "alternatives", subject_tool_id: subject, tools: [subject, uuid(1)] });
+    expect(messages(r)).toContain("An alternative requires at least 2 alternatives (you have 1)");
+  });
+
+  it("names the type 'Alternative' in the name error", () => {
+    const r = parse({ type: "alternatives", subject_tool_id: subject, tools: tools(2), name: "a" });
+    expect(messages(r)).toContain("Alternative name must be at least 2 characters.");
+  });
+});

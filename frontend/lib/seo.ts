@@ -75,10 +75,19 @@ export function toolDescription(tool: {
 
 /** For a post whose author left the goal empty. */
 export function postFallbackDescription(post: {
-  type: "playbook" | "comparison";
-  tools?: { name: string }[];
+  type: "playbook" | "comparison" | "alternatives";
+  tools?: { id?: string; name: string }[];
+  subject_tool_id?: string | null;
 }, authorName: string): string {
   const names = (post.tools ?? []).map((t) => t.name);
+  if (post.type === "alternatives") {
+    const subject = (post.tools ?? []).find((t) => t.id && t.id === post.subject_tool_id);
+    const others = (post.tools ?? []).filter((t) => t !== subject).map((t) => t.name);
+    if (subject && others.length > 0) {
+      return `${authorName}'s alternatives to ${subject.name}: ${toolList(others)}.`;
+    }
+    return `Tool alternatives by ${authorName} on StackHub.`;
+  }
   if (names.length === 0) {
     return `A ${post.type} by ${authorName} on StackHub.`;
   }
@@ -104,4 +113,21 @@ export function profileDescription(user: { username: string; display_name?: stri
   const bio = user.bio?.trim();
   if (bio) return fitDescription(bio);
   return `See the tools ${profileName(user)} uses every day and the playbooks they've shared on StackHub.`;
+}
+
+// ---------------------------------------------------------------------------
+// Alternatives pages (/tool/{slug}/alternatives)
+// ---------------------------------------------------------------------------
+
+export function alternativesPageTitle(toolName: string): string {
+  return `${toolName} alternatives used by real teams | StackHub`;
+}
+
+export function alternativesPageDescription(toolName: string, similarNames: string[]): string {
+  if (similarNames.length === 0) {
+    return `Alternatives to ${toolName} picked by GTM and marketing pros, with the playbooks behind them.`;
+  }
+  return fitDescription(
+    `Alternatives to ${toolName}: ${toolList(similarNames.slice(0, 5))}. See which ones GTM pros run in their stacks, and the playbooks behind them.`,
+  );
 }

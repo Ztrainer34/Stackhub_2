@@ -112,6 +112,7 @@ function tabNameToPostType(tab: string): PostType | "" {
   switch (tab) {
     case "playbooks": return "playbook";
     case "comparisons": return "comparison";
+    case "alternatives": return "alternatives";
     default: return "";
   }
 }

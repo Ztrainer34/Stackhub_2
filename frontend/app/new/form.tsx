@@ -27,7 +27,14 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ToolLogo } from "@/components/tool-logo";
 import { toast } from "sonner";
 import { useCreatePost } from "@/lib/queries/use-post-actions";
-import { MAX_GOAL_LENGTH, goalLabel, goalPlaceholders } from "@/lib/post";
+import {
+  MAX_GOAL_LENGTH,
+  alternativesTitle,
+  goalLabel,
+  goalPlaceholders,
+  postTypeLabel,
+  type PostType,
+} from "@/lib/post";
 import { GoalCounter } from "@/components/goal-counter";
 import {
   Select,
@@ -38,9 +45,12 @@ import {
 } from "@/components/ui/select";
 
 export const formSchema = z.object({
-  type: z.enum(["playbook", "comparison"], {
+  type: z.enum(["playbook", "comparison", "alternatives"], {
     required_error: "Please select a post type.",
   }),
+  // Alternatives posts only: the tool they are alternatives to. It is not in
+  // `tools`; the backend links it as one of the post's tools.
+  subject_tool_id: z.string().uuid().optional(),
   name: z.string(),
   tools: z.array(z.string().uuid()),
   suggested_tools: z
@@ -68,7 +78,7 @@ export const formSchema = z.object({
 }).superRefine((data, ctx) => {
   // Mirrors the "{Type} name" label above the input, so the error reads the
   // same way the field is introduced.
-  const typeLabel = data.type.charAt(0).toUpperCase() + data.type.slice(1);
+  const typeLabel = postTypeLabel(data.type);
 
   if (data.description.length > MAX_GOAL_LENGTH) {
     ctx.addIssue({
@@ -103,6 +113,25 @@ export const formSchema = z.object({
       path: ["tools"],
     });
   }
+
+  if (data.type === "alternatives") {
+    if (!data.subject_tool_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Pick the tool these are alternatives to",
+        path: ["subject_tool_id"],
+      });
+    }
+    // The subject is not counted here: these are the tools to use instead.
+    const alternatives = totalTools - (data.subject_tool_id && data.tools.includes(data.subject_tool_id) ? 1 : 0);
+    if (alternatives < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `An alternative requires at least 2 alternatives (you have ${alternatives})`,
+        path: ["tools"],
+      });
+    }
+  }
 });
 
 // A playbook now covers one OR MORE tools — it absorbed the old "combo"
@@ -114,16 +143,24 @@ const postTypeMetadata = {
   comparison: {
     max_tools: 10,
   },
-} as const;
+  // The subject is the tenth tool.
+  alternatives: {
+    max_tools: 9,
+  },
+} as const satisfies Record<PostType, { max_tools: number }>;
 
 export function PostCreationForm({
   user,
   type,
 }: {
   user: User;
-  type: "playbook" | "comparison";
+  type: PostType;
 }) {
   const [, setToolName] = useState<string | undefined>(undefined);
+  // Alternatives posts: the tool they replace, and whether the author has
+  // typed their own title (until then it follows "Alternatives to {subject}").
+  const [subjectTool, setSubjectTool] = useState<AutocompletedTool | null>(null);
+  const [nameEdited, setNameEdited] = useState(false);
   const [suggestedTools, setSuggestedTools] = useState<SuggestedTool[]>([]);
   const [isNavigating, setIsNavigating] = useState(false);
 
@@ -146,6 +183,7 @@ export function PostCreationForm({
     // Prepare the data with suggested tools
     const submitData = {
       ...data,
+      subject_tool_id: data.type === "alternatives" ? data.subject_tool_id : undefined,
       suggested_tools: suggestedTools.map((tool) => ({
         name: tool.name,
         description: tool.description,
@@ -184,6 +222,29 @@ export function PostCreationForm({
   );
 
   const postType = form.watch("type");
+
+  // The title follows the subject until the author types their own; leaving
+  // the alternatives type drops a title that was only ever the default.
+  const chooseSubject = (tool: AutocompletedTool | null) => {
+    setSubjectTool(tool);
+    form.setValue("subject_tool_id", tool?.id, { shouldValidate: form.formState.isSubmitted });
+    if (tool) {
+      // Listed as an alternative already: it is the subject now.
+      form.setValue("tools", form.getValues("tools").filter((id) => id !== tool.id));
+    }
+    if (!nameEdited) {
+      form.setValue("name", tool ? alternativesTitle(tool.name) : "", { shouldValidate: form.formState.isSubmitted });
+    }
+  };
+
+  useEffect(() => {
+    if (postType !== "alternatives" && !nameEdited && subjectTool) {
+      form.setValue("name", "");
+    }
+    if (postType === "alternatives" && !nameEdited && subjectTool) {
+      form.setValue("name", alternativesTitle(subjectTool.name));
+    }
+  }, [postType, nameEdited, subjectTool, form]);
 
   useEffect(() => {
     const tools = form.getValues("tools");
@@ -250,6 +311,12 @@ export function PostCreationForm({
                     </FormControl>
                     <FormLabel className="font-normal">Comparison</FormLabel>
                   </FormItem>
+                  <FormItem className="flex items-center space-x-3 space-y-0">
+                    <FormControl>
+                      <RadioGroupItem value="alternatives" />
+                    </FormControl>
+                    <FormLabel className="font-normal">Alternative</FormLabel>
+                  </FormItem>
                 </RadioGroup>
               </FormControl>
               <FormMessage />
@@ -261,9 +328,17 @@ export function PostCreationForm({
           name="name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>{postType.charAt(0).toUpperCase() + postType.slice(1)} name</FormLabel>
+              <FormLabel>{postTypeLabel(postType)} name</FormLabel>
               <FormControl>
-                <Input {...field} />
+                <Input
+                  {...field}
+                  onChange={(e) => {
+                    field.onChange(e);
+                    // From the first keystroke the title is the author's,
+                    // even if they empty it to start again.
+                    setNameEdited(true);
+                  }}
+                />
               </FormControl>
               {/* <FormDescription>
                 This is your public display name.
@@ -272,16 +347,55 @@ export function PostCreationForm({
             </FormItem>
           )}
         />
+        {postType === "alternatives" && (
+          <FormField
+            control={form.control}
+            name="subject_tool_id"
+            render={() => (
+              <FormItem className="flex flex-col">
+                <FormLabel>Alternatives to which tool?</FormLabel>
+                <FormDescription>
+                  The tool people want to replace. It must already be on StackHub.
+                </FormDescription>
+                {subjectTool ? (
+                  <Card className="min-h-16">
+                    <CardContent className="p-3">
+                      <div className="flex flex-row gap-4 items-center justify-between">
+                        <div className="flex items-center gap-4">
+                          <ToolLogo name={subjectTool.name} logoUrl={subjectTool.logo_url} size="sm" />
+                          <div className="font-medium">{subjectTool.name}</div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          aria-label={`Remove ${subjectTool.name}`}
+                          onClick={() => chooseSubject(null)}
+                        >
+                          <Trash color="red" />
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <ToolSearch disabled={false} onSelect={(tool) => chooseSubject(tool)} />
+                )}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
         <FormField
           control={form.control}
           name="tools"
           render={({ field }) => (
             <FormItem className="flex flex-col">
-              <FormLabel>Tools featured</FormLabel>
+              <FormLabel>{postType === "alternatives" ? "Alternatives" : "Tools featured"}</FormLabel>
               <FormDescription>
                 {postType === "playbook"
                   ? "Select one or more tools for your playbook (max 10)"
-                  : "Select at least 2 tools for your comparison (max 10)"}
+                  : postType === "comparison"
+                    ? "Select at least 2 tools for your comparison (max 10)"
+                    : "Select at least 2 tools to use instead (max 9)"}
               </FormDescription>
 
               {/* Regular tools */}
@@ -354,6 +468,10 @@ export function PostCreationForm({
                   postTypeMetadata[postType]!.max_tools
                 }
                 onSelect={(tool) => {
+                  if (postType === "alternatives" && tool.id === subjectTool?.id) {
+                    toast.info(`${tool.name} is the tool these are alternatives to.`);
+                    return;
+                  }
                   if (!field.value.includes(tool.id)) {
                     setKnownTools((prev) => new Map(prev).set(tool.id, tool));
                     form.setValue("tools", [...field.value, tool.id]);
@@ -404,7 +522,7 @@ export function PostCreationForm({
               </FormLabel>
               <FormDescription>
                 What experience level should someone have to get the most out of
-                this {postType}?
+                this {postTypeLabel(postType).toLowerCase()}?
               </FormDescription>
               <Select
                 onValueChange={field.onChange}
@@ -429,7 +547,7 @@ export function PostCreationForm({
           {(createPostMutation.isPending || isNavigating) && (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           )}
-          {(createPostMutation.isPending || isNavigating) ? "Creating..." : `Create ${form.getValues("type")}`}
+          {(createPostMutation.isPending || isNavigating) ? "Creating..." : `Create ${postTypeLabel(postType).toLowerCase()}`}
         </Button>
       </form>
     </Form>

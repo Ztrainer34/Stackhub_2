@@ -11,7 +11,9 @@ import { createClient } from "@/utils/supabase/client";
 import { toast } from "sonner";
 
 interface CreatePostData {
-  type: "playbook" | "comparison";
+  type: "playbook" | "comparison" | "alternatives";
+  /** Alternatives posts only: the tool they are alternatives to. */
+  subject_tool_id?: string;
   name: string;
   tools: string[];
   suggested_tools?: Array<{

@@ -74,6 +74,17 @@ describe("postFallbackDescription", () => {
   it("still reads well with no tools", () => {
     expect(postFallbackDescription({ type: "playbook", tools: [] }, "Max")).toBe("A playbook by Max on StackHub.");
   });
+
+  it("names an alternatives post's subject and its alternatives", () => {
+    const tools = [
+      { id: "s", name: "HubSpot" },
+      { id: "a", name: "Pipedrive" },
+      { id: "b", name: "Attio" },
+    ];
+    expect(postFallbackDescription({ type: "alternatives", tools, subject_tool_id: "s" }, "Max")).toBe(
+      "Max's alternatives to HubSpot: Pipedrive and Attio.",
+    );
+  });
 });
 
 describe("profiles", () => {

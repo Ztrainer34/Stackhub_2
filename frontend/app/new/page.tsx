@@ -37,7 +37,8 @@ export default async function New() {
       <TypographyH1>Create a new Post</TypographyH1>
       <TypographyP>
         A playbook explains how to use one or more tools to achieve a
-        particular goal. A comparison weighs tools against each other.
+        particular goal. A comparison weighs tools against each other. An
+        alternative suggests similar tools.
       </TypographyP>
 
       <Separator className="my-5" />

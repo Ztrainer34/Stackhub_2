@@ -7,10 +7,16 @@ import { ArrowRight } from "lucide-react";
 import PostCard from "@/components/post-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tool } from "@/lib/tool";
+import { Tool, toolHref } from "@/lib/tool";
 import { useBrowsePosts } from "@/lib/queries/use-browse-posts";
 
-type Tab = "all" | "playbook" | "comparison";
+type Tab = "all" | "playbook" | "comparison" | "alternatives";
+
+const tabPlural: Record<Exclude<Tab, "all">, string> = {
+  playbook: "playbooks",
+  comparison: "comparisons",
+  alternatives: "alternatives",
+};
 type Sort = "stars" | "created";
 
 /**
@@ -46,6 +52,12 @@ export function ToolPagePlaybooks({ tool }: { tool: Tool }) {
             Write the first one
           </Link>
         </div>
+        <Link
+          href={`${toolHref(tool)}/alternatives`}
+          className="block text-sm font-medium hover:underline"
+        >
+          See alternatives to {tool.name}
+        </Link>
       </section>
     );
   }
@@ -54,6 +66,7 @@ export function ToolPagePlaybooks({ tool }: { tool: Tool }) {
     { key: "all", label: `All (${counts?.all_count ?? 0})` },
     { key: "playbook", label: `Playbooks (${counts?.playbook_count ?? 0})` },
     { key: "comparison", label: `Comparisons (${counts?.comparison_count ?? 0})` },
+    { key: "alternatives", label: `Alternatives (${counts?.alternatives_count ?? 0})` },
   ];
 
   const tabCount =
@@ -61,7 +74,9 @@ export function ToolPagePlaybooks({ tool }: { tool: Tool }) {
       ? counts?.all_count
       : tab === "playbook"
         ? counts?.playbook_count
-        : counts?.comparison_count) ?? 0;
+        : tab === "comparison"
+          ? counts?.comparison_count
+          : counts?.alternatives_count) ?? 0;
 
   return (
     <section id="playbooks" className="space-y-4">
@@ -116,10 +131,17 @@ export function ToolPagePlaybooks({ tool }: { tool: Tool }) {
           href={`/playbooks?tool=${tool.id}${tab === "all" ? "" : `&type=${tab}`}`}
           className="inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
         >
-          See all {tab === "comparison" ? "comparisons" : "playbooks"} with {tool.name}
+          See all {tab === "all" ? "playbooks" : tabPlural[tab]} with {tool.name}
           <ArrowRight className="h-4 w-4" />
         </Link>
       )}
+
+      <Link
+        href={`${toolHref(tool)}/alternatives`}
+        className="block text-sm font-medium hover:underline"
+      >
+        See alternatives to {tool.name}
+      </Link>
     </section>
   );
 }

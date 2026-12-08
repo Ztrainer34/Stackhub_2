@@ -7,7 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Post } from "@/lib/post";
+import { Post, postSubject } from "@/lib/post";
 import { Badge } from "./ui/badge";
 import { Avatar, AvatarFallback } from "./ui/avatar";
 import { ToolLogo } from "./tool-logo";
@@ -149,10 +149,22 @@ export default function PostCard({
         return "bg-blue-100 text-blue-800 border-blue-200";
       case "comparison":
         return "bg-purple-100 text-purple-800 border-purple-200";
+      case "alternatives":
+        return "bg-emerald-100 text-emerald-800 border-emerald-200";
       default:
         return "bg-gray-100 text-gray-800 border-gray-200";
     }
   };
+
+  // An alternatives post names its subject ("Alternatives to HubSpot"), so the
+  // tool it replaces shows even when the author rewrote the title.
+  const subject = postSubject(post);
+  const typeBadge =
+    post.type === "alternatives"
+      ? subject
+        ? `Alternatives to ${subject.name}`
+        : "alternative"
+      : post.type;
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString("en-US", {
@@ -190,9 +202,10 @@ export default function PostCard({
                 )}
                 <Badge
                   variant="outline"
-                  className={cn("text-xs flex-shrink-0", getTypeColor(post.type))}
+                  className={cn("text-xs flex-shrink-0 max-w-[16ch]", getTypeColor(post.type))}
+                  title={typeBadge}
                 >
-                  {post.type}
+                  <span className="truncate">{typeBadge}</span>
                 </Badge>
                 {showActions && (
                   <div onClick={(e) => {
@@ -284,9 +297,10 @@ export default function PostCard({
               )}
               <Badge
                 variant="outline"
-                className={cn("text-xs", getTypeColor(post.type))}
+                className={cn("text-xs max-w-[24ch]", getTypeColor(post.type))}
+                title={typeBadge}
               >
-                {post.type}
+                <span className="truncate">{typeBadge}</span>
               </Badge>
             </div>
             <div className="flex items-center gap-1 flex-shrink-0">
