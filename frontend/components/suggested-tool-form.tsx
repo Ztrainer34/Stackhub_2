@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/form";
 import { Badge } from "@/components/ui/badge";
 import { useCategoryAutocomplete } from "@/lib/queries/use-category-autocomplete";
+import { normalizeWebsite } from "@/lib/website";
 
 // Every field is required. A suggested tool goes into a catalogue other people
 // browse and trust, and a half-filled entry — no website, no description —
@@ -31,7 +32,16 @@ export const suggestedToolSchema = z.object({
     .string()
     .min(1, "Description is required")
     .max(500, "Description must be less than 500 characters"),
-  website: z.string().min(1, "Website is required").url("Please enter a valid URL"),
+  website: z
+    .string()
+    .trim()
+    .min(1, "Website is required")
+    .transform((value, ctx) => {
+      const website = normalizeWebsite(value);
+      if (website) return website;
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Please enter a valid website" });
+      return z.NEVER;
+    }),
   categories: z.array(z.number()).min(1, "Please select at least one category"),
 });
 
@@ -140,8 +150,13 @@ export function SuggestedToolForm({ onSubmit, onCancel, submitLabel = "Suggest T
               <FormLabel>Website *</FormLabel>
               <FormControl>
                 <Input
-                  placeholder="https://example.com"
-                  type="url"
+                  placeholder="example.com"
+                  // Not type="url": the browser would refuse a bare domain.
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   {...field}
                 />
               </FormControl>

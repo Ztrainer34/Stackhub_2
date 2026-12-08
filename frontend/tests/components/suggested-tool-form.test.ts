@@ -90,10 +90,11 @@ describe("suggestedToolSchema", () => {
       expect(result.success).toBe(false);
     });
 
-    it("rejects a bare domain with no scheme", () => {
+    it("accepts a bare domain and adds https://", () => {
       const result = suggestedToolSchema.safeParse({ ...validInput, website: "example.com" });
 
-      expect(result.success).toBe(false);
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.website).toBe("https://example.com");
     });
 
     it("accepts a fully qualified URL", () => {
