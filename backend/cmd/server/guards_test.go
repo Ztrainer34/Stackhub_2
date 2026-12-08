@@ -21,7 +21,7 @@ const internalDir = "../../internal"
 // or httpx can start reading requests and writing responses, and is a handler
 // again. Return an apperr instead; the handler writes it.
 func TestServicesDoNotImportHTTP(t *testing.T) {
-	services := []string{"post", "ticket", "tool", "search"}
+	services := []string{"post", "ticket", "tool", "search", "company"}
 	banned := map[string]bool{
 		`"net/http"`:                             true,
 		`"github.com/go-chi/chi"`:                true,

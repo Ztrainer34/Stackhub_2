@@ -47,6 +47,38 @@ type Category struct {
 	ReplacedBy pgtype.Int4        `json:"replaced_by"`
 }
 
+type CompanyMember struct {
+	CompanyID     uuid.UUID          `json:"company_id"`
+	PersonID      uuid.UUID          `json:"person_id"`
+	Role          string             `json:"role"`
+	Status        string             `json:"status"`
+	RequestedSide string             `json:"requested_side"`
+	RequestedBy   pgtype.UUID        `json:"requested_by"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	AcceptedAt    pgtype.Timestamptz `json:"accepted_at"`
+}
+
+type CompanyTool struct {
+	CompanyID     uuid.UUID          `json:"company_id"`
+	ToolID        uuid.UUID          `json:"tool_id"`
+	Status        string             `json:"status"`
+	RequestedSide string             `json:"requested_side"`
+	RequestedBy   pgtype.UUID        `json:"requested_by"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	AcceptedAt    pgtype.Timestamptz `json:"accepted_at"`
+}
+
+type CompanyVerification struct {
+	ProfileID        uuid.UUID          `json:"profile_id"`
+	Status           string             `json:"status"`
+	WebsiteDomain    string             `json:"website_domain"`
+	EmailDomainMatch bool               `json:"email_domain_match"`
+	RequestedAt      pgtype.Timestamptz `json:"requested_at"`
+	DecidedAt        pgtype.Timestamptz `json:"decided_at"`
+	DecidedBy        pgtype.UUID        `json:"decided_by"`
+	RejectionReason  pgtype.Text        `json:"rejection_reason"`
+}
+
 type KeyPlaybook struct {
 	ProfileID uuid.UUID `json:"profile_id"`
 	PostID    uuid.UUID `json:"post_id"`
@@ -186,6 +218,8 @@ type Profile struct {
 	AvatarUrl             pgtype.Text        `json:"avatar_url"`
 	FocusAreas            []string           `json:"focus_areas"`
 	OnboardingCompletedAt pgtype.Timestamptz `json:"onboarding_completed_at"`
+	AccountType           string             `json:"account_type"`
+	CompanyVerifiedAt     pgtype.Timestamptz `json:"company_verified_at"`
 }
 
 type StackItem struct {

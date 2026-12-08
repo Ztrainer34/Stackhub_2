@@ -14,7 +14,13 @@ export type FeedReason =
   | "post_comment"
   | "follow"
   | "tool_approved"
-  | "tool_rejected";
+  | "tool_rejected"
+  | "company_member_request"
+  | "company_member_accepted"
+  | "company_tool_request"
+  | "company_tool_accepted"
+  | "company_verified"
+  | "company_rejected";
 
 export type FeedKind = "notification" | "post";
 

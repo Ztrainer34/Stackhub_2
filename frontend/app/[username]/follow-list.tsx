@@ -13,7 +13,7 @@ import type { FollowListUser } from "@/lib/user";
 
 interface FollowListProps {
   username: string;
-  kind: "followers" | "following";
+  kind: "followers" | "following" | "team";
 }
 
 export default function FollowList({ username, kind }: FollowListProps) {
@@ -23,7 +23,8 @@ export default function FollowList({ username, kind }: FollowListProps) {
   const currentUser =
     auth.data?.status === "authenticated" ? auth.data.user : null;
 
-  const title = kind === "followers" ? "Followers" : "Following";
+  const title =
+    kind === "followers" ? "Followers" : kind === "team" ? "Team" : "Following";
 
   const users = data?.users ?? [];
   const totalPages = data?.total_pages ?? 1;
@@ -42,6 +43,8 @@ export default function FollowList({ username, kind }: FollowListProps) {
         <p className="text-muted-foreground">
           {kind === "followers"
             ? "No followers yet."
+            : kind === "team"
+            ? "No team members yet."
             : "Not following anyone yet."}
         </p>
       ) : (

@@ -4,7 +4,7 @@ import { createClient } from "@/utils/supabase/client";
 
 export function useFollowList(
   username: string,
-  kind: "followers" | "following",
+  kind: "followers" | "following" | "team",
   page: number = 1,
   limit: number = 20
 ) {

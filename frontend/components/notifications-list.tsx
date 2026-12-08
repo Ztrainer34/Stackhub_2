@@ -23,6 +23,19 @@ function notificationHref(n: Notification): string | null {
     case "follow":
     case "post_fork":
       return n.actor_username ? `/${n.actor_username}` : null;
+    // Company pages: requests are accepted in Settings (person side on the
+    // Profile tab, company side on the Company tab); tool owners accept a
+    // company link on the tool page.
+    case "company_member_request":
+    case "company_member_accepted":
+    case "company_tool_request":
+    case "company_tool_accepted":
+      // To a tool page's owners the entity is the tool; to a company's
+      // managers or a person it is the company.
+      return n.entity_type === "tool" ? `/tool/${n.entity_id}` : "/settings#company";
+    case "company_verified":
+    case "company_rejected":
+      return "/settings";
     default:
       return null;
   }
@@ -65,6 +78,15 @@ export default function NotificationsList() {
       case "tool_approved":
         return "🔧";
       case "tool_rejected":
+        return "🚫";
+      case "company_member_request":
+      case "company_tool_request":
+        return "🏢";
+      case "company_member_accepted":
+      case "company_tool_accepted":
+      case "company_verified":
+        return "✅";
+      case "company_rejected":
         return "🚫";
       default:
         return "🔔";

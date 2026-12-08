@@ -13,6 +13,42 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acceptCompanyMember = `-- name: AcceptCompanyMember :execrows
+UPDATE company_members SET status = 'accepted', accepted_at = now()
+WHERE company_id = $1 AND person_id = $2 AND status = 'pending'
+`
+
+type AcceptCompanyMemberParams struct {
+	CompanyID uuid.UUID `json:"company_id"`
+	PersonID  uuid.UUID `json:"person_id"`
+}
+
+func (q *Queries) AcceptCompanyMember(ctx context.Context, arg AcceptCompanyMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acceptCompanyMember, arg.CompanyID, arg.PersonID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const acceptCompanyTool = `-- name: AcceptCompanyTool :execrows
+UPDATE company_tools SET status = 'accepted', accepted_at = now()
+WHERE company_id = $1 AND tool_id = $2 AND status = 'pending'
+`
+
+type AcceptCompanyToolParams struct {
+	CompanyID uuid.UUID `json:"company_id"`
+	ToolID    uuid.UUID `json:"tool_id"`
+}
+
+func (q *Queries) AcceptCompanyTool(ctx context.Context, arg AcceptCompanyToolParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acceptCompanyTool, arg.CompanyID, arg.ToolID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addAffiliateLinkRequest = `-- name: AddAffiliateLinkRequest :exec
 INSERT INTO affiliate_link_requests (profile_id, tool_id)
 VALUES ($1, $2)
@@ -243,6 +279,49 @@ func (q *Queries) AutocompleteCategory(ctx context.Context, arg AutocompleteCate
 	return items, nil
 }
 
+const autocompleteCompany = `-- name: AutocompleteCompany :many
+SELECT id, username, display_name, avatar_url, company_verified_at
+FROM profiles
+WHERE account_type = 'company'
+  AND (username ILIKE $1 || '%' OR display_name ILIKE '%' || $1 || '%')
+ORDER BY (company_verified_at IS NULL), display_name
+LIMIT 10
+`
+
+type AutocompleteCompanyRow struct {
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+}
+
+func (q *Queries) AutocompleteCompany(ctx context.Context, query pgtype.Text) ([]AutocompleteCompanyRow, error) {
+	rows, err := q.db.Query(ctx, autocompleteCompany, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AutocompleteCompanyRow
+	for rows.Next() {
+		var i AutocompleteCompanyRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.CompanyVerifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const autocompleteTool = `-- name: AutocompleteTool :many
 SELECT id, name, description, logo_url, similarity(name, $1) AS sml,
   (hidden_at IS NOT NULL)::boolean AS is_hidden
@@ -306,6 +385,38 @@ func (q *Queries) AutocompleteTool(ctx context.Context, arg AutocompleteToolPara
 	return items, nil
 }
 
+const canManageCompany = `-- name: CanManageCompany :one
+
+SELECT EXISTS (
+  SELECT 1 FROM profiles c
+  WHERE c.id = $1 AND c.account_type = 'company'
+    AND (c.id = $2 OR EXISTS (
+      SELECT 1 FROM company_members cm
+      WHERE cm.company_id = c.id AND cm.person_id = $2
+        AND cm.status = 'accepted' AND cm.role = 'manager'
+    ))
+) AS can_manage
+`
+
+type CanManageCompanyParams struct {
+	CompanyID uuid.UUID `json:"company_id"`
+	CallerID  uuid.UUID `json:"caller_id"`
+}
+
+// ======================================================================
+// Company pages (internal/company). Every read of team or tool links
+// requires the company profile's account_type = 'company': a company that
+// switched back to person keeps its links, hidden.
+// ======================================================================
+// The single gate for company-side actions: the company's own login, or an
+// accepted member with the manager role. False for a page that is not a company.
+func (q *Queries) CanManageCompany(ctx context.Context, arg CanManageCompanyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canManageCompany, arg.CompanyID, arg.CallerID)
+	var can_manage bool
+	err := row.Scan(&can_manage)
+	return can_manage, err
+}
+
 const checkUsernameAvailable = `-- name: CheckUsernameAvailable :one
 SELECT COUNT(*) = 0 as available
 FROM profiles
@@ -317,6 +428,15 @@ func (q *Queries) CheckUsernameAvailable(ctx context.Context, username string) (
 	var available bool
 	err := row.Scan(&available)
 	return available, err
+}
+
+const clearCompanyBadge = `-- name: ClearCompanyBadge :exec
+UPDATE profiles SET company_verified_at = NULL WHERE id = $1
+`
+
+func (q *Queries) ClearCompanyBadge(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearCompanyBadge, id)
+	return err
 }
 
 const countToolsUsingVendor = `-- name: CountToolsUsingVendor :one
@@ -356,6 +476,61 @@ func (q *Queries) CreateCategoryIfNotExist(ctx context.Context, name string) (Ca
 		&i.ReplacedBy,
 	)
 	return i, err
+}
+
+const createCompanyMember = `-- name: CreateCompanyMember :execrows
+INSERT INTO company_members (company_id, person_id, requested_side, requested_by)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (company_id, person_id) DO NOTHING
+`
+
+type CreateCompanyMemberParams struct {
+	CompanyID     uuid.UUID   `json:"company_id"`
+	PersonID      uuid.UUID   `json:"person_id"`
+	RequestedSide string      `json:"requested_side"`
+	RequestedBy   pgtype.UUID `json:"requested_by"`
+}
+
+func (q *Queries) CreateCompanyMember(ctx context.Context, arg CreateCompanyMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createCompanyMember,
+		arg.CompanyID,
+		arg.PersonID,
+		arg.RequestedSide,
+		arg.RequestedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const createCompanyTool = `-- name: CreateCompanyTool :execrows
+INSERT INTO company_tools (company_id, tool_id, status, requested_side, requested_by, accepted_at)
+VALUES ($1, $2, $3, $4, $5,
+        CASE WHEN $3::text = 'accepted' THEN now() END)
+ON CONFLICT (company_id, tool_id) DO NOTHING
+`
+
+type CreateCompanyToolParams struct {
+	CompanyID     uuid.UUID   `json:"company_id"`
+	ToolID        uuid.UUID   `json:"tool_id"`
+	Status        string      `json:"status"`
+	RequestedSide string      `json:"requested_side"`
+	RequestedBy   pgtype.UUID `json:"requested_by"`
+}
+
+func (q *Queries) CreateCompanyTool(ctx context.Context, arg CreateCompanyToolParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createCompanyTool,
+		arg.CompanyID,
+		arg.ToolID,
+		arg.Status,
+		arg.RequestedSide,
+		arg.RequestedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const createNotification = `-- name: CreateNotification :execrows
@@ -611,6 +786,78 @@ func (q *Queries) CreateVendorForTool(ctx context.Context, id uuid.UUID) (uuid.U
 	return id, err
 }
 
+const decideCompanyVerification = `-- name: DecideCompanyVerification :execrows
+UPDATE company_verifications cv
+SET status = $1, decided_at = now(), decided_by = $2,
+    rejection_reason = $3
+WHERE cv.profile_id = $4 AND cv.status = 'pending'
+  AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = cv.profile_id AND p.account_type = 'company')
+`
+
+type DecideCompanyVerificationParams struct {
+	Status          string      `json:"status"`
+	AdminID         pgtype.UUID `json:"admin_id"`
+	RejectionReason pgtype.Text `json:"rejection_reason"`
+	ProfileID       uuid.UUID   `json:"profile_id"`
+}
+
+// Only a pending request of a page that is still a company can be decided.
+func (q *Queries) DecideCompanyVerification(ctx context.Context, arg DecideCompanyVerificationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, decideCompanyVerification,
+		arg.Status,
+		arg.AdminID,
+		arg.RejectionReason,
+		arg.ProfileID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteCompanyMember = `-- name: DeleteCompanyMember :execrows
+DELETE FROM company_members WHERE company_id = $1 AND person_id = $2
+`
+
+type DeleteCompanyMemberParams struct {
+	CompanyID uuid.UUID `json:"company_id"`
+	PersonID  uuid.UUID `json:"person_id"`
+}
+
+func (q *Queries) DeleteCompanyMember(ctx context.Context, arg DeleteCompanyMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteCompanyMember, arg.CompanyID, arg.PersonID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteCompanyTool = `-- name: DeleteCompanyTool :execrows
+DELETE FROM company_tools WHERE company_id = $1 AND tool_id = $2
+`
+
+type DeleteCompanyToolParams struct {
+	CompanyID uuid.UUID `json:"company_id"`
+	ToolID    uuid.UUID `json:"tool_id"`
+}
+
+func (q *Queries) DeleteCompanyTool(ctx context.Context, arg DeleteCompanyToolParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteCompanyTool, arg.CompanyID, arg.ToolID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteCompanyVerification = `-- name: DeleteCompanyVerification :exec
+DELETE FROM company_verifications WHERE profile_id = $1
+`
+
+func (q *Queries) DeleteCompanyVerification(ctx context.Context, profileID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCompanyVerification, profileID)
+	return err
+}
+
 const deleteNotification = `-- name: DeleteNotification :exec
 DELETE FROM notifications 
 WHERE id = $1 AND recipient_id = $2
@@ -706,6 +953,23 @@ func (q *Queries) FollowUser(ctx context.Context, arg FollowUserParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const getAccountType = `-- name: GetAccountType :one
+SELECT account_type, website, company_verified_at FROM profiles WHERE id = $1
+`
+
+type GetAccountTypeRow struct {
+	AccountType       string             `json:"account_type"`
+	Website           pgtype.Text        `json:"website"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+}
+
+func (q *Queries) GetAccountType(ctx context.Context, id uuid.UUID) (GetAccountTypeRow, error) {
+	row := q.db.QueryRow(ctx, getAccountType, id)
+	var i GetAccountTypeRow
+	err := row.Scan(&i.AccountType, &i.Website, &i.CompanyVerifiedAt)
+	return i, err
+}
+
 const getCategoryBySlug = `-- name: GetCategoryBySlug :one
 SELECT
   c.id, c.name, c.slug,
@@ -741,6 +1005,91 @@ func (q *Queries) GetCategoryBySlug(ctx context.Context, slug string) (GetCatego
 		&i.ParentSlug,
 		&i.IsRetired,
 		&i.ReplacedBySlug,
+	)
+	return i, err
+}
+
+const getCompanyMember = `-- name: GetCompanyMember :one
+SELECT company_id, person_id, role, status, requested_side
+FROM company_members WHERE company_id = $1 AND person_id = $2
+`
+
+type GetCompanyMemberParams struct {
+	CompanyID uuid.UUID `json:"company_id"`
+	PersonID  uuid.UUID `json:"person_id"`
+}
+
+type GetCompanyMemberRow struct {
+	CompanyID     uuid.UUID `json:"company_id"`
+	PersonID      uuid.UUID `json:"person_id"`
+	Role          string    `json:"role"`
+	Status        string    `json:"status"`
+	RequestedSide string    `json:"requested_side"`
+}
+
+func (q *Queries) GetCompanyMember(ctx context.Context, arg GetCompanyMemberParams) (GetCompanyMemberRow, error) {
+	row := q.db.QueryRow(ctx, getCompanyMember, arg.CompanyID, arg.PersonID)
+	var i GetCompanyMemberRow
+	err := row.Scan(
+		&i.CompanyID,
+		&i.PersonID,
+		&i.Role,
+		&i.Status,
+		&i.RequestedSide,
+	)
+	return i, err
+}
+
+const getCompanyTool = `-- name: GetCompanyTool :one
+SELECT company_id, tool_id, status, requested_side
+FROM company_tools WHERE company_id = $1 AND tool_id = $2
+`
+
+type GetCompanyToolParams struct {
+	CompanyID uuid.UUID `json:"company_id"`
+	ToolID    uuid.UUID `json:"tool_id"`
+}
+
+type GetCompanyToolRow struct {
+	CompanyID     uuid.UUID `json:"company_id"`
+	ToolID        uuid.UUID `json:"tool_id"`
+	Status        string    `json:"status"`
+	RequestedSide string    `json:"requested_side"`
+}
+
+func (q *Queries) GetCompanyTool(ctx context.Context, arg GetCompanyToolParams) (GetCompanyToolRow, error) {
+	row := q.db.QueryRow(ctx, getCompanyTool, arg.CompanyID, arg.ToolID)
+	var i GetCompanyToolRow
+	err := row.Scan(
+		&i.CompanyID,
+		&i.ToolID,
+		&i.Status,
+		&i.RequestedSide,
+	)
+	return i, err
+}
+
+const getCompanyVerification = `-- name: GetCompanyVerification :one
+SELECT status, rejection_reason, requested_at, decided_at
+FROM company_verifications WHERE profile_id = $1
+`
+
+type GetCompanyVerificationRow struct {
+	Status          string             `json:"status"`
+	RejectionReason pgtype.Text        `json:"rejection_reason"`
+	RequestedAt     pgtype.Timestamptz `json:"requested_at"`
+	DecidedAt       pgtype.Timestamptz `json:"decided_at"`
+}
+
+// The owner's own status (GET /me). Never returned on a public profile.
+func (q *Queries) GetCompanyVerification(ctx context.Context, profileID uuid.UUID) (GetCompanyVerificationRow, error) {
+	row := q.db.QueryRow(ctx, getCompanyVerification, profileID)
+	var i GetCompanyVerificationRow
+	err := row.Scan(
+		&i.Status,
+		&i.RejectionReason,
+		&i.RequestedAt,
+		&i.DecidedAt,
 	)
 	return i, err
 }
@@ -1115,6 +1464,8 @@ SELECT
   linkedin,
   twitter,
   avatar_url,
+  account_type,
+  company_verified_at,
   created_at,
   updated_at
 FROM
@@ -1124,18 +1475,20 @@ WHERE
 `
 
 type GetProfileRow struct {
-	ID          uuid.UUID          `json:"id"`
-	Username    string             `json:"username"`
-	DisplayName string             `json:"display_name"`
-	Bio         pgtype.Text        `json:"bio"`
-	Website     pgtype.Text        `json:"website"`
-	Company     pgtype.Text        `json:"company"`
-	Location    pgtype.Text        `json:"location"`
-	Linkedin    pgtype.Text        `json:"linkedin"`
-	Twitter     pgtype.Text        `json:"twitter"`
-	AvatarUrl   pgtype.Text        `json:"avatar_url"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	Bio               pgtype.Text        `json:"bio"`
+	Website           pgtype.Text        `json:"website"`
+	Company           pgtype.Text        `json:"company"`
+	Location          pgtype.Text        `json:"location"`
+	Linkedin          pgtype.Text        `json:"linkedin"`
+	Twitter           pgtype.Text        `json:"twitter"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	AccountType       string             `json:"account_type"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) GetProfile(ctx context.Context, id uuid.UUID) (GetProfileRow, error) {
@@ -1152,9 +1505,27 @@ func (q *Queries) GetProfile(ctx context.Context, id uuid.UUID) (GetProfileRow, 
 		&i.Linkedin,
 		&i.Twitter,
 		&i.AvatarUrl,
+		&i.AccountType,
+		&i.CompanyVerifiedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getProfileIDByUsername = `-- name: GetProfileIDByUsername :one
+SELECT id, account_type FROM profiles WHERE username = $1
+`
+
+type GetProfileIDByUsernameRow struct {
+	ID          uuid.UUID `json:"id"`
+	AccountType string    `json:"account_type"`
+}
+
+func (q *Queries) GetProfileIDByUsername(ctx context.Context, username string) (GetProfileIDByUsernameRow, error) {
+	row := q.db.QueryRow(ctx, getProfileIDByUsername, username)
+	var i GetProfileIDByUsernameRow
+	err := row.Scan(&i.ID, &i.AccountType)
 	return i, err
 }
 
@@ -1170,6 +1541,8 @@ SELECT
   linkedin,
   twitter,
   avatar_url,
+  account_type,
+  company_verified_at,
   created_at,
   updated_at
 FROM
@@ -1179,18 +1552,20 @@ WHERE
 `
 
 type GetProfileWithUsernameRow struct {
-	ID          uuid.UUID          `json:"id"`
-	Username    string             `json:"username"`
-	DisplayName string             `json:"display_name"`
-	Bio         pgtype.Text        `json:"bio"`
-	Website     pgtype.Text        `json:"website"`
-	Company     pgtype.Text        `json:"company"`
-	Location    pgtype.Text        `json:"location"`
-	Linkedin    pgtype.Text        `json:"linkedin"`
-	Twitter     pgtype.Text        `json:"twitter"`
-	AvatarUrl   pgtype.Text        `json:"avatar_url"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	Bio               pgtype.Text        `json:"bio"`
+	Website           pgtype.Text        `json:"website"`
+	Company           pgtype.Text        `json:"company"`
+	Location          pgtype.Text        `json:"location"`
+	Linkedin          pgtype.Text        `json:"linkedin"`
+	Twitter           pgtype.Text        `json:"twitter"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	AccountType       string             `json:"account_type"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) GetProfileWithUsername(ctx context.Context, username string) (GetProfileWithUsernameRow, error) {
@@ -1207,6 +1582,8 @@ func (q *Queries) GetProfileWithUsername(ctx context.Context, username string) (
 		&i.Linkedin,
 		&i.Twitter,
 		&i.AvatarUrl,
+		&i.AccountType,
+		&i.CompanyVerifiedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -1225,6 +1602,8 @@ SELECT
   linkedin,
   twitter,
   avatar_url,
+  account_type,
+  company_verified_at,
   created_at,
   updated_at,
   EXISTS(
@@ -1243,19 +1622,21 @@ type GetProfileWithUsernameAuthenticatedParams struct {
 }
 
 type GetProfileWithUsernameAuthenticatedRow struct {
-	ID          uuid.UUID          `json:"id"`
-	Username    string             `json:"username"`
-	DisplayName string             `json:"display_name"`
-	Bio         pgtype.Text        `json:"bio"`
-	Website     pgtype.Text        `json:"website"`
-	Company     pgtype.Text        `json:"company"`
-	Location    pgtype.Text        `json:"location"`
-	Linkedin    pgtype.Text        `json:"linkedin"`
-	Twitter     pgtype.Text        `json:"twitter"`
-	AvatarUrl   pgtype.Text        `json:"avatar_url"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
-	IsFollowing bool               `json:"is_following"`
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	Bio               pgtype.Text        `json:"bio"`
+	Website           pgtype.Text        `json:"website"`
+	Company           pgtype.Text        `json:"company"`
+	Location          pgtype.Text        `json:"location"`
+	Linkedin          pgtype.Text        `json:"linkedin"`
+	Twitter           pgtype.Text        `json:"twitter"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	AccountType       string             `json:"account_type"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	IsFollowing       bool               `json:"is_following"`
 }
 
 // Same as GetProfileWithUsername plus whether the viewer already follows this
@@ -1275,6 +1656,8 @@ func (q *Queries) GetProfileWithUsernameAuthenticated(ctx context.Context, arg G
 		&i.Linkedin,
 		&i.Twitter,
 		&i.AvatarUrl,
+		&i.AccountType,
+		&i.CompanyVerifiedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.IsFollowing,
@@ -1859,6 +2242,17 @@ func (q *Queries) GetToolIDBySlug(ctx context.Context, name string) (uuid.UUID, 
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getToolName = `-- name: GetToolName :one
+SELECT name FROM tools WHERE id = $1
+`
+
+func (q *Queries) GetToolName(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getToolName, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
 }
 
 const getToolTicket = `-- name: GetToolTicket :one
@@ -3225,6 +3619,21 @@ func (q *Queries) GetUserStats(ctx context.Context, authorID uuid.UUID) (GetUser
 	return i, err
 }
 
+const isAcceptedMemberOfAnyCompany = `-- name: IsAcceptedMemberOfAnyCompany :one
+SELECT EXISTS (
+  SELECT 1 FROM company_members cm
+  JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+  WHERE cm.person_id = $1 AND cm.status = 'accepted'
+) AS is_member
+`
+
+func (q *Queries) IsAcceptedMemberOfAnyCompany(ctx context.Context, personID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isAcceptedMemberOfAnyCompany, personID)
+	var is_member bool
+	err := row.Scan(&is_member)
+	return is_member, err
+}
+
 const isAdmin = `-- name: IsAdmin :one
 SELECT EXISTS(SELECT 1 FROM admins WHERE profile_id = $1) AS is_admin
 `
@@ -3314,6 +3723,272 @@ func (q *Queries) IsToolOwner(ctx context.Context, arg IsToolOwnerParams) (bool,
 	var is_owner bool
 	err := row.Scan(&is_owner)
 	return is_owner, err
+}
+
+const listCompanyManagerEmails = `-- name: ListCompanyManagerEmails :many
+SELECT u.email::text AS email FROM auth.users u WHERE u.id = $1
+UNION
+SELECT u.email::text AS email FROM company_members cm
+JOIN auth.users u ON u.id = cm.person_id
+WHERE cm.company_id = $1 AND cm.status = 'accepted' AND cm.role = 'manager'
+`
+
+// Only for the domain evidence of a verification request; the addresses never
+// leave the service (only their domains are stored).
+func (q *Queries) ListCompanyManagerEmails(ctx context.Context, companyID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listCompanyManagerEmails, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var email string
+		if err := rows.Scan(&email); err != nil {
+			return nil, err
+		}
+		items = append(items, email)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompanyManagerIDs = `-- name: ListCompanyManagerIDs :many
+SELECT $1::uuid AS id
+UNION
+SELECT cm.person_id FROM company_members cm
+WHERE cm.company_id = $1 AND cm.status = 'accepted' AND cm.role = 'manager'
+`
+
+// Who to notify about a request to the company: the company login and its managers.
+func (q *Queries) ListCompanyManagerIDs(ctx context.Context, companyID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listCompanyManagerIDs, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompanyMembersForManager = `-- name: ListCompanyMembersForManager :many
+SELECT p.id, p.username, p.display_name, p.avatar_url, cm.role, cm.status, cm.requested_side, cm.created_at
+FROM company_members cm
+JOIN profiles p ON p.id = cm.person_id
+WHERE cm.company_id = $1
+ORDER BY cm.status DESC, cm.created_at
+`
+
+type ListCompanyMembersForManagerRow struct {
+	ID            uuid.UUID          `json:"id"`
+	Username      string             `json:"username"`
+	DisplayName   string             `json:"display_name"`
+	AvatarUrl     pgtype.Text        `json:"avatar_url"`
+	Role          string             `json:"role"`
+	Status        string             `json:"status"`
+	RequestedSide string             `json:"requested_side"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListCompanyMembersForManager(ctx context.Context, companyID uuid.UUID) ([]ListCompanyMembersForManagerRow, error) {
+	rows, err := q.db.Query(ctx, listCompanyMembersForManager, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCompanyMembersForManagerRow
+	for rows.Next() {
+		var i ListCompanyMembersForManagerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.Role,
+			&i.Status,
+			&i.RequestedSide,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompanyTeam = `-- name: ListCompanyTeam :many
+SELECT
+  p.id,
+  p.username,
+  p.display_name,
+  p.bio,
+  p.avatar_url,
+  ($1::bool AND EXISTS(
+    SELECT 1 FROM user_follows uf
+    WHERE uf.follower_id = $2 AND uf.followee_id = p.id
+  )) AS is_following,
+  COUNT(*) OVER() AS total_count
+FROM company_members cm
+JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+JOIN profiles p ON p.id = cm.person_id AND p.account_type = 'person'
+WHERE c.username = $3 AND cm.status = 'accepted'
+ORDER BY cm.accepted_at, p.username
+LIMIT $5 OFFSET $4
+`
+
+type ListCompanyTeamParams struct {
+	IsAuthenticated bool      `json:"is_authenticated"`
+	ViewerID        uuid.UUID `json:"viewer_id"`
+	Username        string    `json:"username"`
+	Off             int32     `json:"off"`
+	Lim             int32     `json:"lim"`
+}
+
+type ListCompanyTeamRow struct {
+	ID          uuid.UUID   `json:"id"`
+	Username    string      `json:"username"`
+	DisplayName string      `json:"display_name"`
+	Bio         pgtype.Text `json:"bio"`
+	AvatarUrl   pgtype.Text `json:"avatar_url"`
+	IsFollowing pgtype.Bool `json:"is_following"`
+	TotalCount  int64       `json:"total_count"`
+}
+
+// Public: accepted members only, no roles (roles are for managers). Same shape
+// as ListFollowers, so the /team page reuses the followers list.
+func (q *Queries) ListCompanyTeam(ctx context.Context, arg ListCompanyTeamParams) ([]ListCompanyTeamRow, error) {
+	rows, err := q.db.Query(ctx, listCompanyTeam,
+		arg.IsAuthenticated,
+		arg.ViewerID,
+		arg.Username,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCompanyTeamRow
+	for rows.Next() {
+		var i ListCompanyTeamRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.Bio,
+			&i.AvatarUrl,
+			&i.IsFollowing,
+			&i.TotalCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompanyTools = `-- name: ListCompanyTools :many
+SELECT t.id, t.name, t.description, COALESCE(t.logo_url, '') AS logo_url
+FROM company_tools ct
+JOIN profiles c ON c.id = ct.company_id AND c.account_type = 'company'
+JOIN tools t ON t.id = ct.tool_id AND t.hidden_at IS NULL
+WHERE c.username = $1 AND ct.status = 'accepted'
+ORDER BY t.name
+`
+
+type ListCompanyToolsRow struct {
+	ID          uuid.UUID   `json:"id"`
+	Name        string      `json:"name"`
+	Description pgtype.Text `json:"description"`
+	LogoUrl     string      `json:"logo_url"`
+}
+
+// Public "Tools we make": accepted, visible tools of a page that is a company.
+func (q *Queries) ListCompanyTools(ctx context.Context, username string) ([]ListCompanyToolsRow, error) {
+	rows, err := q.db.Query(ctx, listCompanyTools, username)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCompanyToolsRow
+	for rows.Next() {
+		var i ListCompanyToolsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.LogoUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompanyToolsForManager = `-- name: ListCompanyToolsForManager :many
+SELECT t.id, t.name, COALESCE(t.logo_url, '') AS logo_url, ct.status, ct.requested_side, ct.created_at
+FROM company_tools ct
+JOIN tools t ON t.id = ct.tool_id
+WHERE ct.company_id = $1
+ORDER BY ct.status DESC, t.name
+`
+
+type ListCompanyToolsForManagerRow struct {
+	ID            uuid.UUID          `json:"id"`
+	Name          string             `json:"name"`
+	LogoUrl       string             `json:"logo_url"`
+	Status        string             `json:"status"`
+	RequestedSide string             `json:"requested_side"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListCompanyToolsForManager(ctx context.Context, companyID uuid.UUID) ([]ListCompanyToolsForManagerRow, error) {
+	rows, err := q.db.Query(ctx, listCompanyToolsForManager, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCompanyToolsForManagerRow
+	for rows.Next() {
+		var i ListCompanyToolsForManagerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.LogoUrl,
+			&i.Status,
+			&i.RequestedSide,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFollowers = `-- name: ListFollowers :many
@@ -3458,6 +4133,101 @@ func (q *Queries) ListFollowing(ctx context.Context, arg ListFollowingParams) ([
 	return items, nil
 }
 
+const listManagedCompanies = `-- name: ListManagedCompanies :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at
+FROM profiles c
+WHERE c.account_type = 'company'
+  AND (c.id = $1 OR EXISTS (
+    SELECT 1 FROM company_members cm
+    WHERE cm.company_id = c.id AND cm.person_id = $1
+      AND cm.status = 'accepted' AND cm.role = 'manager'
+  ))
+ORDER BY (c.id = $1) DESC, c.display_name
+`
+
+type ListManagedCompaniesRow struct {
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+}
+
+func (q *Queries) ListManagedCompanies(ctx context.Context, callerID uuid.UUID) ([]ListManagedCompaniesRow, error) {
+	rows, err := q.db.Query(ctx, listManagedCompanies, callerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListManagedCompaniesRow
+	for rows.Next() {
+		var i ListManagedCompaniesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.CompanyVerifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMyCompanyMemberships = `-- name: ListMyCompanyMemberships :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at,
+       cm.role, cm.status, cm.requested_side
+FROM company_members cm
+JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+WHERE cm.person_id = $1
+ORDER BY cm.created_at
+`
+
+type ListMyCompanyMembershipsRow struct {
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+	Role              string             `json:"role"`
+	Status            string             `json:"status"`
+	RequestedSide     string             `json:"requested_side"`
+}
+
+func (q *Queries) ListMyCompanyMemberships(ctx context.Context, personID uuid.UUID) ([]ListMyCompanyMembershipsRow, error) {
+	rows, err := q.db.Query(ctx, listMyCompanyMemberships, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMyCompanyMembershipsRow
+	for rows.Next() {
+		var i ListMyCompanyMembershipsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.CompanyVerifiedAt,
+			&i.Role,
+			&i.Status,
+			&i.RequestedSide,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOwnedTools = `-- name: ListOwnedTools :many
 SELECT t.id, t.name, t.logo_url
 FROM tool_owners tow
@@ -3482,6 +4252,104 @@ func (q *Queries) ListOwnedTools(ctx context.Context, profileID uuid.UUID) ([]Li
 	for rows.Next() {
 		var i ListOwnedToolsRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.LogoUrl); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingCompanyVerifications = `-- name: ListPendingCompanyVerifications :many
+SELECT
+  p.id, p.username, p.display_name, p.avatar_url, p.website,
+  cv.website_domain, cv.email_domain_match, cv.requested_at,
+  (1 + (SELECT COUNT(*) FROM company_members cm
+        WHERE cm.company_id = p.id AND cm.status = 'accepted' AND cm.role = 'manager'))::int AS manager_count
+FROM company_verifications cv
+JOIN profiles p ON p.id = cv.profile_id
+WHERE cv.status = 'pending' AND p.account_type = 'company'
+ORDER BY cv.requested_at
+`
+
+type ListPendingCompanyVerificationsRow struct {
+	ID               uuid.UUID          `json:"id"`
+	Username         string             `json:"username"`
+	DisplayName      string             `json:"display_name"`
+	AvatarUrl        pgtype.Text        `json:"avatar_url"`
+	Website          pgtype.Text        `json:"website"`
+	WebsiteDomain    string             `json:"website_domain"`
+	EmailDomainMatch bool               `json:"email_domain_match"`
+	RequestedAt      pgtype.Timestamptz `json:"requested_at"`
+	ManagerCount     int32              `json:"manager_count"`
+}
+
+func (q *Queries) ListPendingCompanyVerifications(ctx context.Context) ([]ListPendingCompanyVerificationsRow, error) {
+	rows, err := q.db.Query(ctx, listPendingCompanyVerifications)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingCompanyVerificationsRow
+	for rows.Next() {
+		var i ListPendingCompanyVerificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.Website,
+			&i.WebsiteDomain,
+			&i.EmailDomainMatch,
+			&i.RequestedAt,
+			&i.ManagerCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPersonCompanies = `-- name: ListPersonCompanies :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at
+FROM company_members cm
+JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+JOIN profiles p ON p.id = cm.person_id AND p.account_type = 'person'
+WHERE p.username = $1 AND cm.status = 'accepted'
+ORDER BY c.display_name, c.username
+`
+
+type ListPersonCompaniesRow struct {
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+}
+
+// Public "Works at": accepted links only.
+func (q *Queries) ListPersonCompanies(ctx context.Context, username string) ([]ListPersonCompaniesRow, error) {
+	rows, err := q.db.Query(ctx, listPersonCompanies, username)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPersonCompaniesRow
+	for rows.Next() {
+		var i ListPersonCompaniesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.CompanyVerifiedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3711,6 +4579,122 @@ func (q *Queries) ListPublishedPosts(ctx context.Context, arg ListPublishedPosts
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listToolCompanies = `-- name: ListToolCompanies :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at
+FROM company_tools ct
+JOIN profiles c ON c.id = ct.company_id AND c.account_type = 'company'
+WHERE ct.tool_id = $1 AND ct.status = 'accepted'
+ORDER BY c.display_name
+`
+
+type ListToolCompaniesRow struct {
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+}
+
+// Public "Made by" on a tool page.
+func (q *Queries) ListToolCompanies(ctx context.Context, toolID uuid.UUID) ([]ListToolCompaniesRow, error) {
+	rows, err := q.db.Query(ctx, listToolCompanies, toolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListToolCompaniesRow
+	for rows.Next() {
+		var i ListToolCompaniesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.CompanyVerifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listToolCompanyLinksForOwner = `-- name: ListToolCompanyLinksForOwner :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at,
+       ct.status, ct.requested_side, ct.created_at
+FROM company_tools ct
+JOIN profiles c ON c.id = ct.company_id AND c.account_type = 'company'
+WHERE ct.tool_id = $1
+ORDER BY ct.status DESC, c.display_name
+`
+
+type ListToolCompanyLinksForOwnerRow struct {
+	ID                uuid.UUID          `json:"id"`
+	Username          string             `json:"username"`
+	DisplayName       string             `json:"display_name"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	CompanyVerifiedAt pgtype.Timestamptz `json:"company_verified_at"`
+	Status            string             `json:"status"`
+	RequestedSide     string             `json:"requested_side"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListToolCompanyLinksForOwner(ctx context.Context, toolID uuid.UUID) ([]ListToolCompanyLinksForOwnerRow, error) {
+	rows, err := q.db.Query(ctx, listToolCompanyLinksForOwner, toolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListToolCompanyLinksForOwnerRow
+	for rows.Next() {
+		var i ListToolCompanyLinksForOwnerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.CompanyVerifiedAt,
+			&i.Status,
+			&i.RequestedSide,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listToolOwnerIDs = `-- name: ListToolOwnerIDs :many
+SELECT profile_id FROM tool_owners WHERE tool_id = $1
+`
+
+func (q *Queries) ListToolOwnerIDs(ctx context.Context, toolID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listToolOwnerIDs, toolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var profile_id uuid.UUID
+		if err := rows.Scan(&profile_id); err != nil {
+			return nil, err
+		}
+		items = append(items, profile_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -5294,6 +6278,53 @@ func (q *Queries) SearchTool(ctx context.Context, arg SearchToolParams) ([]Searc
 	return items, nil
 }
 
+const setAccountType = `-- name: SetAccountType :exec
+UPDATE profiles
+SET account_type = $1, company_verified_at = NULL, updated_at = now()
+WHERE id = $2
+`
+
+type SetAccountTypeParams struct {
+	AccountType string    `json:"account_type"`
+	ID          uuid.UUID `json:"id"`
+}
+
+// Either direction clears the badge: a new company starts unverified, and a
+// company that becomes a person loses it.
+func (q *Queries) SetAccountType(ctx context.Context, arg SetAccountTypeParams) error {
+	_, err := q.db.Exec(ctx, setAccountType, arg.AccountType, arg.ID)
+	return err
+}
+
+const setCompanyMemberRole = `-- name: SetCompanyMemberRole :execrows
+UPDATE company_members SET role = $1
+WHERE company_id = $2 AND person_id = $3 AND status = 'accepted'
+`
+
+type SetCompanyMemberRoleParams struct {
+	Role      string    `json:"role"`
+	CompanyID uuid.UUID `json:"company_id"`
+	PersonID  uuid.UUID `json:"person_id"`
+}
+
+func (q *Queries) SetCompanyMemberRole(ctx context.Context, arg SetCompanyMemberRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setCompanyMemberRole, arg.Role, arg.CompanyID, arg.PersonID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setCompanyVerified = `-- name: SetCompanyVerified :exec
+UPDATE profiles SET company_verified_at = now()
+WHERE id = $1 AND account_type = 'company'
+`
+
+func (q *Queries) SetCompanyVerified(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, setCompanyVerified, id)
+	return err
+}
+
 const setProfileAvatar = `-- name: SetProfileAvatar :exec
 UPDATE profiles
 SET avatar_url = $2, updated_at = now()
@@ -5579,6 +6610,30 @@ func (q *Queries) UpdateVendorDetails(ctx context.Context, arg UpdateVendorDetai
 		arg.HeadOffice,
 		arg.YearOfFoundation,
 	)
+	return err
+}
+
+const upsertCompanyVerification = `-- name: UpsertCompanyVerification :exec
+INSERT INTO company_verifications (profile_id, status, website_domain, email_domain_match, requested_at)
+VALUES ($1, 'pending', $2, $3, now())
+ON CONFLICT (profile_id) DO UPDATE SET
+  status = 'pending',
+  website_domain = EXCLUDED.website_domain,
+  email_domain_match = EXCLUDED.email_domain_match,
+  requested_at = now(),
+  decided_at = NULL,
+  decided_by = NULL,
+  rejection_reason = NULL
+`
+
+type UpsertCompanyVerificationParams struct {
+	ProfileID        uuid.UUID `json:"profile_id"`
+	WebsiteDomain    string    `json:"website_domain"`
+	EmailDomainMatch bool      `json:"email_domain_match"`
+}
+
+func (q *Queries) UpsertCompanyVerification(ctx context.Context, arg UpsertCompanyVerificationParams) error {
+	_, err := q.db.Exec(ctx, upsertCompanyVerification, arg.ProfileID, arg.WebsiteDomain, arg.EmailDomainMatch)
 	return err
 }
 

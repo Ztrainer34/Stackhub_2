@@ -4,7 +4,7 @@ import { getServerAuthState } from "@/lib/auth-server";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Tickets, Home } from "lucide-react";
+import { Tickets, Home, BadgeCheck } from "lucide-react";
 
 export const metadata: Metadata = {
   title: "Admin | StackHub",
@@ -54,6 +54,15 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
               >
                 <Tickets className="mr-2 h-4 w-4" />
                 Tool Tickets
+              </Button>
+            </Link>
+            <Link href="/admin/company-verifications">
+              <Button
+                variant="ghost"
+                className="w-full justify-start"
+              >
+                <BadgeCheck className="mr-2 h-4 w-4" />
+                Company verifications
               </Button>
             </Link>
           </div>

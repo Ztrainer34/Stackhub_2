@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/go-chi/jwtauth/v5"
 	"stackhub.com/stackhub/internal/category"
+	"stackhub.com/stackhub/internal/company"
 	"stackhub.com/stackhub/internal/feed"
 	"stackhub.com/stackhub/internal/httpx"
 	"stackhub.com/stackhub/internal/notification"
@@ -48,6 +49,7 @@ func allowedOrigin(origin string) bool {
 func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 	// One handler per module, each given only the dependencies it uses.
 	categoryAPI := &category.Handler{Queries: app.queries}
+	companyAPI := &company.Handler{DB: app.db, Queries: app.queries}
 	feedAPI := &feed.Handler{Queries: app.queries}
 	searchAPI := &search.Handler{Queries: app.queries}
 	notificationAPI := &notification.Handler{Queries: app.queries}
@@ -164,6 +166,25 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		r.Get("/notifications/unread-count", notificationAPI.GetUnreadNotificationCount)
 		r.Put("/notifications/{id}/read", notificationAPI.MarkNotificationRead)
 		r.Put("/notifications/read-all", notificationAPI.MarkAllNotificationsRead)
+
+		// Company pages. Each company-side action checks CanManageCompany in
+		// the company service (the company's own login or an accepted
+		// manager); tool-side actions check tool_owners. The account type is
+		// the caller's own profile only.
+		r.Put("/me/account-type", companyAPI.SetAccountType)
+		r.Get("/me/companies", companyAPI.ListMyCompanies)
+		r.Get("/me/managed-companies", companyAPI.ListManagedCompanies)
+		r.Post("/company/{id}/verification", companyAPI.RequestVerification)
+		r.Get("/company/{id}/manage", companyAPI.GetManageView)
+		r.Post("/company/{id}/members", companyAPI.InviteMember)
+		r.Post("/company/{id}/join", companyAPI.JoinCompany)
+		r.Post("/company/{id}/members/{person_id}/accept", companyAPI.AcceptMember)
+		r.Delete("/company/{id}/members/{person_id}", companyAPI.RemoveMember)
+		r.Put("/company/{id}/members/{person_id}/role", companyAPI.SetMemberRole)
+		r.Post("/company/{id}/tools/{tool_id}", companyAPI.ProposeTool)
+		r.Post("/company/{id}/tools/{tool_id}/accept", companyAPI.AcceptTool)
+		r.Delete("/company/{id}/tools/{tool_id}", companyAPI.RemoveTool)
+		r.Get("/tool/{id}/company-links", companyAPI.ListToolCompanyLinks)
 	})
 
 	// Admin routes for tool ticket management. They need the admin role (the
@@ -190,6 +211,9 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		r.Post("/admin/tool-tickets/{id}/resolve-existing", ticketAPI.ResolveTicketWithExisting)
 		r.Post("/admin/tool-tickets/{id}/resolve-new", ticketAPI.ResolveTicketWithNew)
 		r.Post("/admin/tool-tickets/{id}/reject", ticketAPI.RejectTicket)
+		r.Get("/admin/company-verifications", companyAPI.ListPendingVerifications)
+		r.Post("/admin/company-verifications/{profile_id}/approve", companyAPI.ApproveVerification)
+		r.Post("/admin/company-verifications/{profile_id}/reject", companyAPI.RejectVerification)
 	})
 
 	// Routes that are different if authenticated
@@ -211,6 +235,8 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		r.Get("/user/{slug}/posts", postAPI.ListUserPosts)
 		r.Get("/user/{slug}/followers", userAPI.ListFollowers)
 		r.Get("/user/{slug}/following", userAPI.ListFollowing)
+		// Company team, same shape and is_following rule as the followers list.
+		r.Get("/user/{slug}/team", companyAPI.ListTeam)
 
 		// Optional auth: anonymous visitors get the plain profile, a signed-in
 		// viewer additionally gets is_following for the Follow button.
@@ -243,6 +269,11 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		r.Get("/user/{slug}/key-playbooks", postAPI.ListUserKeyPlaybooks)
 		r.Get("/user/{slug}/followed-tools", toolAPI.ListUserFollowedTools)
 		r.Get("/user/{slug}/stats", userAPI.GetUserStats)
+		// Company pages: accepted links only, of pages that are companies.
+		r.Get("/user/{slug}/companies", companyAPI.ListPersonCompanies)
+		r.Get("/user/{slug}/company-tools", companyAPI.ListCompanyTools)
+		r.Get("/tool/{id}/companies", companyAPI.ListToolCompanies)
+		r.Get("/company/autocomplete", companyAPI.AutocompleteCompany)
 		// Gravatar, fetched server-side so the email hash never leaves us.
 		r.Get("/user/{slug}/gravatar", userAPI.GetGravatar)
 

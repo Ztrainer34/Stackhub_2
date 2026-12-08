@@ -9,6 +9,7 @@ import { notFound } from "next/navigation";
 import { NOT_FOUND_METADATA } from "@/lib/not-found-metadata";
 import { ToolActions } from "@/components/tool-actions";
 import { ClaimPageCta } from "./claim-page-cta";
+import { ToolMadeBy, ToolPageCompany } from "./tool-page-company";
 import { ToolPageAbout } from "./tool-page-about";
 import { ToolPageAffiliate } from "./tool-page-affiliate";
 import { ToolPageCategories } from "./tool-page-categories";
@@ -81,6 +82,7 @@ export default async function ToolPage({
             <ToolPageTitle tool={tool} />
             <ToolActions tool={tool} />
           </div>
+          <ToolMadeBy tool={tool} />
 
           {/* Two numbers: active stacks and playbooks */}
           <ToolPageHighlights tool={tool} />
@@ -98,6 +100,8 @@ export default async function ToolPage({
               <ToolPageAffiliate tool={tool} />
               {/* Hidden once the page is claimed (owners see a note instead). */}
               <ClaimPageCta tool={tool} />
+              {/* Owner-only: link the company page that makes the tool. */}
+              <ToolPageCompany tool={tool} />
               {/* Company details, under the claim block. */}
               <ToolPageVendor tool={tool} />
               {/* Owner-only: where the owner edits the categories. */}

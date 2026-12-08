@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -14,7 +15,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/go-chi/chi"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"stackhub.com/stackhub/internal/company"
 	"stackhub.com/stackhub/internal/httpx"
 	"stackhub.com/stackhub/internal/notification"
 	"stackhub.com/stackhub/internal/pg"
@@ -31,6 +34,16 @@ type meResponse struct {
 	// private, so no public profile or other endpoint may return it. It is
 	// cosmetic (it shows or hides the /admin link); RequireAdmin enforces.
 	IsAdmin bool `json:"is_admin"`
+	// CompanyVerification is the viewer's own verification request, if their
+	// page is a company that asked for one. Private like is_admin: a public
+	// profile shows only company_verified_at (the badge), never the status or
+	// the rejection reason.
+	CompanyVerification *companyVerification `json:"company_verification"`
+}
+
+type companyVerification struct {
+	Status          string      `json:"status"`
+	RejectionReason pgtype.Text `json:"rejection_reason"`
 }
 
 func (h *Handler) GetAuthenticatedUser(w http.ResponseWriter, r *http.Request) {
@@ -52,8 +65,19 @@ func (h *Handler) GetAuthenticatedUser(w http.ResponseWriter, r *http.Request) {
 		isAdmin = false
 	}
 
+	var verification *companyVerification
+	if user.AccountType == "company" {
+		// No row (never asked) is normal; any other failure is logged and the
+		// status is simply left out.
+		if v, err := h.Queries.GetCompanyVerification(r.Context(), userID); err == nil {
+			verification = &companyVerification{Status: v.Status, RejectionReason: v.RejectionReason}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			log.Println(err)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(meResponse{GetProfileRow: user, IsAdmin: isAdmin})
+	json.NewEncoder(w).Encode(meResponse{GetProfileRow: user, IsAdmin: isAdmin, CompanyVerification: verification})
 }
 
 type UpdateProfileForm struct {
@@ -78,6 +102,13 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	currentUser, err := h.Queries.GetProfile(r.Context(), userID)
+	if err != nil {
+		log.Println(err)
+		http.Error(w, "User not found", http.StatusNotFound)
+		return
+	}
+
 	// Validate username if provided
 	if form.Username != nil {
 		// Usernames are case-insensitive: normalize before validating/storing.
@@ -85,14 +116,6 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		form.Username = &normalized
 
 		username := normalized
-
-		// Get current user to check if username is the same
-		currentUser, err := h.Queries.GetProfile(r.Context(), userID)
-		if err != nil {
-			log.Println(err)
-			http.Error(w, "User not found", http.StatusNotFound)
-			return
-		}
 
 		// Only a CHANGED username is validated and checked for availability.
 		// Usernames chosen before the format rule existed stay valid: a user
@@ -148,8 +171,33 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		Twitter:  pg.Text(form.Twitter),
 	}
 
-	err := h.Queries.UpdateProfile(r.Context(), params)
+	// A company page that changes its username or website loses its badge and
+	// goes back to verification (company.Reverify), in the same transaction as
+	// the change, so the badge can never sit next to a new name or website.
+	tx, err := h.DB.Begin(r.Context())
 	if err != nil {
+		log.Println(err)
+		http.Error(w, "Failed to update profile", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if err := qtx.UpdateProfile(r.Context(), params); err != nil {
+		log.Println(err)
+		http.Error(w, "Failed to update profile", http.StatusInternalServerError)
+		return
+	}
+	usernameChanged := form.Username != nil && *form.Username != currentUser.Username
+	websiteChanged := form.Website != nil && *form.Website != currentUser.Website.String
+	if currentUser.AccountType == "company" && (usernameChanged || websiteChanged) {
+		if err := company.Reverify(r.Context(), qtx, userID); err != nil {
+			log.Println(err)
+			http.Error(w, "Failed to update profile", http.StatusInternalServerError)
+			return
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		log.Println(err)
 		http.Error(w, "Failed to update profile", http.StatusInternalServerError)
 		return

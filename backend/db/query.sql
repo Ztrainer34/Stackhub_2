@@ -10,6 +10,8 @@ SELECT
   linkedin,
   twitter,
   avatar_url,
+  account_type,
+  company_verified_at,
   created_at,
   updated_at
 FROM
@@ -30,6 +32,8 @@ SELECT
   linkedin,
   twitter,
   avatar_url,
+  account_type,
+  company_verified_at,
   created_at,
   updated_at
 FROM
@@ -52,6 +56,8 @@ SELECT
   linkedin,
   twitter,
   avatar_url,
+  account_type,
+  company_verified_at,
   created_at,
   updated_at,
   EXISTS(
@@ -1973,3 +1979,243 @@ ORDER BY
   pwt.last_publish DESC NULLS LAST,
   pwt.id ASC
 LIMIT sqlc.arg(page_limit);
+
+-- ======================================================================
+-- Company pages (internal/company). Every read of team or tool links
+-- requires the company profile's account_type = 'company': a company that
+-- switched back to person keeps its links, hidden.
+-- ======================================================================
+
+-- name: CanManageCompany :one
+-- The single gate for company-side actions: the company's own login, or an
+-- accepted member with the manager role. False for a page that is not a company.
+SELECT EXISTS (
+  SELECT 1 FROM profiles c
+  WHERE c.id = sqlc.arg(company_id) AND c.account_type = 'company'
+    AND (c.id = sqlc.arg(caller_id) OR EXISTS (
+      SELECT 1 FROM company_members cm
+      WHERE cm.company_id = c.id AND cm.person_id = sqlc.arg(caller_id)
+        AND cm.status = 'accepted' AND cm.role = 'manager'
+    ))
+) AS can_manage;
+
+-- name: GetAccountType :one
+SELECT account_type, website, company_verified_at FROM profiles WHERE id = $1;
+
+-- name: SetAccountType :exec
+-- Either direction clears the badge: a new company starts unverified, and a
+-- company that becomes a person loses it.
+UPDATE profiles
+SET account_type = sqlc.arg(account_type), company_verified_at = NULL, updated_at = now()
+WHERE id = sqlc.arg(id);
+
+-- name: ClearCompanyBadge :exec
+UPDATE profiles SET company_verified_at = NULL WHERE id = $1;
+
+-- name: IsAcceptedMemberOfAnyCompany :one
+SELECT EXISTS (
+  SELECT 1 FROM company_members cm
+  JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+  WHERE cm.person_id = $1 AND cm.status = 'accepted'
+) AS is_member;
+
+-- name: ListCompanyManagerEmails :many
+-- Only for the domain evidence of a verification request; the addresses never
+-- leave the service (only their domains are stored).
+SELECT u.email::text AS email FROM auth.users u WHERE u.id = sqlc.arg(company_id)
+UNION
+SELECT u.email::text AS email FROM company_members cm
+JOIN auth.users u ON u.id = cm.person_id
+WHERE cm.company_id = sqlc.arg(company_id) AND cm.status = 'accepted' AND cm.role = 'manager';
+
+-- name: UpsertCompanyVerification :exec
+INSERT INTO company_verifications (profile_id, status, website_domain, email_domain_match, requested_at)
+VALUES (sqlc.arg(profile_id), 'pending', sqlc.arg(website_domain), sqlc.arg(email_domain_match), now())
+ON CONFLICT (profile_id) DO UPDATE SET
+  status = 'pending',
+  website_domain = EXCLUDED.website_domain,
+  email_domain_match = EXCLUDED.email_domain_match,
+  requested_at = now(),
+  decided_at = NULL,
+  decided_by = NULL,
+  rejection_reason = NULL;
+
+-- name: DeleteCompanyVerification :exec
+DELETE FROM company_verifications WHERE profile_id = $1;
+
+-- name: GetCompanyVerification :one
+-- The owner's own status (GET /me). Never returned on a public profile.
+SELECT status, rejection_reason, requested_at, decided_at
+FROM company_verifications WHERE profile_id = $1;
+
+-- name: ListPendingCompanyVerifications :many
+SELECT
+  p.id, p.username, p.display_name, p.avatar_url, p.website,
+  cv.website_domain, cv.email_domain_match, cv.requested_at,
+  (1 + (SELECT COUNT(*) FROM company_members cm
+        WHERE cm.company_id = p.id AND cm.status = 'accepted' AND cm.role = 'manager'))::int AS manager_count
+FROM company_verifications cv
+JOIN profiles p ON p.id = cv.profile_id
+WHERE cv.status = 'pending' AND p.account_type = 'company'
+ORDER BY cv.requested_at;
+
+-- name: DecideCompanyVerification :execrows
+-- Only a pending request of a page that is still a company can be decided.
+UPDATE company_verifications cv
+SET status = sqlc.arg(status), decided_at = now(), decided_by = sqlc.arg(admin_id),
+    rejection_reason = sqlc.narg(rejection_reason)
+WHERE cv.profile_id = sqlc.arg(profile_id) AND cv.status = 'pending'
+  AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = cv.profile_id AND p.account_type = 'company');
+
+-- name: SetCompanyVerified :exec
+UPDATE profiles SET company_verified_at = now()
+WHERE id = $1 AND account_type = 'company';
+
+-- name: GetCompanyMember :one
+SELECT company_id, person_id, role, status, requested_side
+FROM company_members WHERE company_id = $1 AND person_id = $2;
+
+-- name: CreateCompanyMember :execrows
+INSERT INTO company_members (company_id, person_id, requested_side, requested_by)
+VALUES (sqlc.arg(company_id), sqlc.arg(person_id), sqlc.arg(requested_side), sqlc.arg(requested_by))
+ON CONFLICT (company_id, person_id) DO NOTHING;
+
+-- name: AcceptCompanyMember :execrows
+UPDATE company_members SET status = 'accepted', accepted_at = now()
+WHERE company_id = $1 AND person_id = $2 AND status = 'pending';
+
+-- name: DeleteCompanyMember :execrows
+DELETE FROM company_members WHERE company_id = $1 AND person_id = $2;
+
+-- name: SetCompanyMemberRole :execrows
+UPDATE company_members SET role = sqlc.arg(role)
+WHERE company_id = sqlc.arg(company_id) AND person_id = sqlc.arg(person_id) AND status = 'accepted';
+
+-- name: ListCompanyTeam :many
+-- Public: accepted members only, no roles (roles are for managers). Same shape
+-- as ListFollowers, so the /team page reuses the followers list.
+SELECT
+  p.id,
+  p.username,
+  p.display_name,
+  p.bio,
+  p.avatar_url,
+  (sqlc.arg(is_authenticated)::bool AND EXISTS(
+    SELECT 1 FROM user_follows uf
+    WHERE uf.follower_id = sqlc.arg(viewer_id) AND uf.followee_id = p.id
+  )) AS is_following,
+  COUNT(*) OVER() AS total_count
+FROM company_members cm
+JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+JOIN profiles p ON p.id = cm.person_id AND p.account_type = 'person'
+WHERE c.username = sqlc.arg(username) AND cm.status = 'accepted'
+ORDER BY cm.accepted_at, p.username
+LIMIT sqlc.arg(lim) OFFSET sqlc.arg(off);
+
+-- name: ListPersonCompanies :many
+-- Public "Works at": accepted links only.
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at
+FROM company_members cm
+JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+JOIN profiles p ON p.id = cm.person_id AND p.account_type = 'person'
+WHERE p.username = sqlc.arg(username) AND cm.status = 'accepted'
+ORDER BY c.display_name, c.username;
+
+-- name: ListCompanyMembersForManager :many
+SELECT p.id, p.username, p.display_name, p.avatar_url, cm.role, cm.status, cm.requested_side, cm.created_at
+FROM company_members cm
+JOIN profiles p ON p.id = cm.person_id
+WHERE cm.company_id = $1
+ORDER BY cm.status DESC, cm.created_at;
+
+-- name: ListMyCompanyMemberships :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at,
+       cm.role, cm.status, cm.requested_side
+FROM company_members cm
+JOIN profiles c ON c.id = cm.company_id AND c.account_type = 'company'
+WHERE cm.person_id = $1
+ORDER BY cm.created_at;
+
+-- name: ListManagedCompanies :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at
+FROM profiles c
+WHERE c.account_type = 'company'
+  AND (c.id = sqlc.arg(caller_id) OR EXISTS (
+    SELECT 1 FROM company_members cm
+    WHERE cm.company_id = c.id AND cm.person_id = sqlc.arg(caller_id)
+      AND cm.status = 'accepted' AND cm.role = 'manager'
+  ))
+ORDER BY (c.id = sqlc.arg(caller_id)) DESC, c.display_name;
+
+-- name: AutocompleteCompany :many
+SELECT id, username, display_name, avatar_url, company_verified_at
+FROM profiles
+WHERE account_type = 'company'
+  AND (username ILIKE sqlc.arg(query) || '%' OR display_name ILIKE '%' || sqlc.arg(query) || '%')
+ORDER BY (company_verified_at IS NULL), display_name
+LIMIT 10;
+
+-- name: GetProfileIDByUsername :one
+SELECT id, account_type FROM profiles WHERE username = $1;
+
+-- name: GetCompanyTool :one
+SELECT company_id, tool_id, status, requested_side
+FROM company_tools WHERE company_id = $1 AND tool_id = $2;
+
+-- name: CreateCompanyTool :execrows
+INSERT INTO company_tools (company_id, tool_id, status, requested_side, requested_by, accepted_at)
+VALUES (sqlc.arg(company_id), sqlc.arg(tool_id), sqlc.arg(status), sqlc.arg(requested_side), sqlc.arg(requested_by),
+        CASE WHEN sqlc.arg(status)::text = 'accepted' THEN now() END)
+ON CONFLICT (company_id, tool_id) DO NOTHING;
+
+-- name: AcceptCompanyTool :execrows
+UPDATE company_tools SET status = 'accepted', accepted_at = now()
+WHERE company_id = $1 AND tool_id = $2 AND status = 'pending';
+
+-- name: DeleteCompanyTool :execrows
+DELETE FROM company_tools WHERE company_id = $1 AND tool_id = $2;
+
+-- name: ListCompanyTools :many
+-- Public "Tools we make": accepted, visible tools of a page that is a company.
+SELECT t.id, t.name, t.description, COALESCE(t.logo_url, '') AS logo_url
+FROM company_tools ct
+JOIN profiles c ON c.id = ct.company_id AND c.account_type = 'company'
+JOIN tools t ON t.id = ct.tool_id AND t.hidden_at IS NULL
+WHERE c.username = sqlc.arg(username) AND ct.status = 'accepted'
+ORDER BY t.name;
+
+-- name: ListToolCompanies :many
+-- Public "Made by" on a tool page.
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at
+FROM company_tools ct
+JOIN profiles c ON c.id = ct.company_id AND c.account_type = 'company'
+WHERE ct.tool_id = $1 AND ct.status = 'accepted'
+ORDER BY c.display_name;
+
+-- name: ListCompanyToolsForManager :many
+SELECT t.id, t.name, COALESCE(t.logo_url, '') AS logo_url, ct.status, ct.requested_side, ct.created_at
+FROM company_tools ct
+JOIN tools t ON t.id = ct.tool_id
+WHERE ct.company_id = $1
+ORDER BY ct.status DESC, t.name;
+
+-- name: ListToolCompanyLinksForOwner :many
+SELECT c.id, c.username, c.display_name, c.avatar_url, c.company_verified_at,
+       ct.status, ct.requested_side, ct.created_at
+FROM company_tools ct
+JOIN profiles c ON c.id = ct.company_id AND c.account_type = 'company'
+WHERE ct.tool_id = $1
+ORDER BY ct.status DESC, c.display_name;
+
+-- name: ListToolOwnerIDs :many
+SELECT profile_id FROM tool_owners WHERE tool_id = $1;
+
+-- name: ListCompanyManagerIDs :many
+-- Who to notify about a request to the company: the company login and its managers.
+SELECT sqlc.arg(company_id)::uuid AS id
+UNION
+SELECT cm.person_id FROM company_members cm
+WHERE cm.company_id = sqlc.arg(company_id) AND cm.status = 'accepted' AND cm.role = 'manager';
+
+-- name: GetToolName :one
+SELECT name FROM tools WHERE id = $1;

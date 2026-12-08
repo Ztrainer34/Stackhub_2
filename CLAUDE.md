@@ -55,7 +55,7 @@ supabase/          local Supabase config
   in the optional group. Frontend: `getServerAuthState()` in server components
   (`lib/auth-server.ts`), `useAuth()` in client components. `/me` returns
   200 / 401 / 428 (needs onboarding), plus `is_admin` for the viewer only.
-- **`/admin` needs the admin role.** The five `/admin/...` routes sit FLAT in
+- **`/admin` needs the admin role.** The eight `/admin/...` routes sit FLAT in
   their own `r.Group` in `routes.go`, behind `shmiddleware.RequireAdmin`, which
   asks the `admins` table on every request (no cache). Never `r.Route("/admin")`:
   `chi.Walk` under-reports mounted sub-routers, so the golden could not see the
@@ -132,6 +132,25 @@ so a change can take a few minutes to show.
   Generated data goes in gitignored `frontend/scripts/enrichment/`.
 - Never read `.env*` files or print secret values.
 - Admin alert addresses (`ADMIN_NOTIFY_EMAILS`) live only in the VPS env, never in the repo.
+
+## Company pages
+
+Plan: `docs/plans/company-pages.md`. A profile is a person or a company
+(`profiles.account_type`); `internal/company` holds the rules.
+
+- **The badge** is `profiles.company_verified_at`, set only by the admin approval
+  (`/admin/company-verifications`). Declaring a company only queues a request in
+  `company_verifications` (admin-only table; the owner sees its own status on
+  `GET /me` only). Changing the username or website of a company sends it back to
+  verification (`company.Reverify`). The email-domain match is evidence for the
+  admin, never an automatic approval.
+- **Managers:** the company's own login, or an accepted `company_members` row with
+  role `manager` (`CanManageCompany`). In phase 1 they handle only verification,
+  team and tool links; stack and playbooks stay on the company's own login.
+- **Links** (`company_members`, `company_tools`) are requested by one side and
+  accepted by the other; never one-sided. Every query that reads them must require
+  the company's `account_type = 'company'`: a company that switches back to person
+  keeps its links, hidden.
 
 ## Hidden tools
 

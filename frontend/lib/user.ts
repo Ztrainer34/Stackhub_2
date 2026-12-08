@@ -26,6 +26,18 @@ export type User = {
    * Cosmetic: the backend enforces.
    */
   is_admin?: boolean;
+  /** "company" for company pages (Delhaize, an agency...); people are "person". */
+  account_type?: "person" | "company";
+  /** Set once a StackHub admin verified the company: the badge shows only then. */
+  company_verified_at?: string | null;
+  /**
+   * Only on GET /me, for a company page that asked to be verified. Never on
+   * public profiles: a pending or rejected request is private.
+   */
+  company_verification?: {
+    status: "pending" | "verified" | "rejected";
+    rejection_reason?: string | null;
+  } | null;
 };
 
 export async function getAuthenticatedUser(supabaseClient: SupabaseClient): Promise<User> {
@@ -98,7 +110,7 @@ export type FollowListResponse = {
 
 export async function getFollowList(
   username: string,
-  kind: "followers" | "following",
+  kind: "followers" | "following" | "team",
   page: number = 1,
   limit: number = 20,
   supabaseClient?: SupabaseClient

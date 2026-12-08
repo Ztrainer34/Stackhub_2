@@ -55,6 +55,9 @@ func bodyFor(method string) string {
 func TestAdminRoutesCheckTheAdminsTableIntegration(t *testing.T) {
 	conn := testdb.Open(t)
 	tx := testdb.Begin(t, conn)
+	// The company verification routes read their own tables: a local
+	// database that predates them would 500 and abort the transaction.
+	testdb.ApplyMigration(t, tx, "20261204120000_company_pages.sql")
 	api := newTestAPI(t, tx)
 	admin, other := testdb.TwoProfiles(t, tx)
 	testdb.MakeAdmin(t, tx, admin)
@@ -113,6 +116,7 @@ func TestNonAdminCannotRejectATicketIntegration(t *testing.T) {
 func TestMeReportsOnlyTheViewersOwnAdminStatusIntegration(t *testing.T) {
 	conn := testdb.Open(t)
 	tx := testdb.Begin(t, conn)
+	testdb.ApplyMigration(t, tx, "20261204120000_company_pages.sql") // /me reads account_type
 	api := newTestAPI(t, tx)
 	admin, other := testdb.TwoProfiles(t, tx)
 	testdb.MakeAdmin(t, tx, admin)
