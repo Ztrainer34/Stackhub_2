@@ -412,14 +412,20 @@ ORDER BY
 LIMIT sqlc.arg(page_limit);
 
 -- name: GetFacetCounts :one
+-- Tool names and profiles are indexed as written ('simple'), descriptions and
+-- posts stemmed ('english'). The query must be built to match what it searches,
+-- or a name like "Murmure" is looked up as "murmur" and never found.
 WITH
   query AS (
-    SELECT websearch_to_tsquery('english', $1) q
+    SELECT
+      websearch_to_tsquery('english', $1) q,
+      (websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1)) tool_q,
+      websearch_to_tsquery('simple', $1) profile_q
   )
 SELECT
   (SELECT COUNT(*) FROM posts, query WHERE posts.content_vector @@ query.q AND posts.is_published = true) AS post_count,
-  (SELECT COUNT(*) FROM tools, query WHERE tools.vector @@ query.q AND tools.hidden_at IS NULL) AS tool_count,
-  (SELECT COUNT(*) FROM profiles, query WHERE profiles.vector @@ query.q) AS profile_count;
+  (SELECT COUNT(*) FROM tools, query WHERE tools.vector @@ query.tool_q AND tools.hidden_at IS NULL) AS tool_count,
+  (SELECT COUNT(*) FROM profiles, query WHERE profiles.vector @@ query.profile_q) AS profile_count;
 
 -- name: SearchPost :many
 SELECT 
@@ -440,10 +446,10 @@ SELECT
   *,
   sqlc.arg(is_authenticated)::boolean = true AND EXISTS(SELECT 1 FROM stack_items si WHERE si.profile_id = sqlc.arg(authenticated_id) AND si.tool_id = twd.id) AS is_in_stack,
   sqlc.arg(is_authenticated)::boolean = true AND EXISTS(SELECT 1 FROM watchlist_items wi WHERE wi.profile_id = sqlc.arg(authenticated_id) AND wi.tool_id = twd.id) AS is_in_watchlist,
-  ts_rank_cd((SELECT vector FROM tools WHERE id = twd.id), websearch_to_tsquery('english', $1)) AS rank,
+  ts_rank_cd((SELECT vector FROM tools WHERE id = twd.id), (websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1))) AS rank,
   COUNT(*) OVER() AS total_count
 FROM tools_with_details twd
-WHERE websearch_to_tsquery('english', $1) @@ (SELECT vector FROM tools WHERE id = twd.id)
+WHERE (websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1)) @@ (SELECT vector FROM tools WHERE id = twd.id)
   AND NOT EXISTS (SELECT 1 FROM tools th WHERE th.id = twd.id AND th.hidden_at IS NOT NULL)
 ORDER BY rank DESC
 LIMIT $2 OFFSET $3;

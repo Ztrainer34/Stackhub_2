@@ -1023,12 +1023,15 @@ func (q *Queries) GetEmailHashByUsername(ctx context.Context, username string) (
 const getFacetCounts = `-- name: GetFacetCounts :one
 WITH
   query AS (
-    SELECT websearch_to_tsquery('english', $1) q
+    SELECT
+      websearch_to_tsquery('english', $1) q,
+      (websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1)) tool_q,
+      websearch_to_tsquery('simple', $1) profile_q
   )
 SELECT
   (SELECT COUNT(*) FROM posts, query WHERE posts.content_vector @@ query.q AND posts.is_published = true) AS post_count,
-  (SELECT COUNT(*) FROM tools, query WHERE tools.vector @@ query.q AND tools.hidden_at IS NULL) AS tool_count,
-  (SELECT COUNT(*) FROM profiles, query WHERE profiles.vector @@ query.q) AS profile_count
+  (SELECT COUNT(*) FROM tools, query WHERE tools.vector @@ query.tool_q AND tools.hidden_at IS NULL) AS tool_count,
+  (SELECT COUNT(*) FROM profiles, query WHERE profiles.vector @@ query.profile_q) AS profile_count
 `
 
 type GetFacetCountsRow struct {
@@ -1037,6 +1040,9 @@ type GetFacetCountsRow struct {
 	ProfileCount int64 `json:"profile_count"`
 }
 
+// Tool names and profiles are indexed as written ('simple'), descriptions and
+// posts stemmed ('english'). The query must be built to match what it searches,
+// or a name like "Murmure" is looked up as "murmur" and never found.
 func (q *Queries) GetFacetCounts(ctx context.Context, websearchToTsquery string) (GetFacetCountsRow, error) {
 	row := q.db.QueryRow(ctx, getFacetCounts, websearchToTsquery)
 	var i GetFacetCountsRow
@@ -5483,10 +5489,10 @@ SELECT
   id, name, description, logo_url, created_at, updated_at, categories, vendor, description_rich,
   $4::boolean = true AND EXISTS(SELECT 1 FROM stack_items si WHERE si.profile_id = $5 AND si.tool_id = twd.id) AS is_in_stack,
   $4::boolean = true AND EXISTS(SELECT 1 FROM watchlist_items wi WHERE wi.profile_id = $5 AND wi.tool_id = twd.id) AS is_in_watchlist,
-  ts_rank_cd((SELECT vector FROM tools WHERE id = twd.id), websearch_to_tsquery('english', $1)) AS rank,
+  ts_rank_cd((SELECT vector FROM tools WHERE id = twd.id), (websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1))) AS rank,
   COUNT(*) OVER() AS total_count
 FROM tools_with_details twd
-WHERE websearch_to_tsquery('english', $1) @@ (SELECT vector FROM tools WHERE id = twd.id)
+WHERE (websearch_to_tsquery('english', $1) || websearch_to_tsquery('simple', $1)) @@ (SELECT vector FROM tools WHERE id = twd.id)
   AND NOT EXISTS (SELECT 1 FROM tools th WHERE th.id = twd.id AND th.hidden_at IS NOT NULL)
 ORDER BY rank DESC
 LIMIT $2 OFFSET $3
