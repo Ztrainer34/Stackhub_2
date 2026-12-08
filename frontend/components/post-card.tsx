@@ -7,7 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Post } from "@/lib/post";
+import { Post, postSubject } from "@/lib/post";
 import { Badge } from "./ui/badge";
 import { Avatar, AvatarFallback } from "./ui/avatar";
 import { ToolLogo } from "./tool-logo";
@@ -59,13 +59,13 @@ function ConfirmationDialog({
 
   const dialogConfig = {
     delete: {
-      title: "Delete Post",
+      title: "Delete post",
       description: "Are you sure you want to delete this post? This action cannot be undone and all data associated with this post will be permanently removed.",
       confirmText: "Delete",
       confirmVariant: "destructive" as const,
     },
     unpublish: {
-      title: "Unpublish Post",
+      title: "Unpublish post",
       description: "Are you sure you want to unpublish this post? It will no longer be visible to others, but you can publish it again later.",
       confirmText: "Unpublish",
       confirmVariant: "default" as const,
@@ -147,14 +147,24 @@ export default function PostCard({
     switch (type.toLowerCase()) {
       case "playbook":
         return "bg-blue-100 text-blue-800 border-blue-200";
-      case "combo":
-        return "bg-green-100 text-green-800 border-green-200";
       case "comparison":
         return "bg-purple-100 text-purple-800 border-purple-200";
+      case "alternatives":
+        return "bg-emerald-100 text-emerald-800 border-emerald-200";
       default:
         return "bg-gray-100 text-gray-800 border-gray-200";
     }
   };
+
+  // An alternatives post names its subject ("Alternatives to HubSpot"), so the
+  // tool it replaces shows even when the author rewrote the title.
+  const subject = postSubject(post);
+  const typeBadge =
+    post.type === "alternatives"
+      ? subject
+        ? `Alternatives to ${subject.name}`
+        : "alternative"
+      : post.type;
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString("en-US", {
@@ -192,9 +202,10 @@ export default function PostCard({
                 )}
                 <Badge
                   variant="outline"
-                  className={cn("text-xs flex-shrink-0", getTypeColor(post.type))}
+                  className={cn("text-xs flex-shrink-0 max-w-[16ch]", getTypeColor(post.type))}
+                  title={typeBadge}
                 >
-                  {post.type}
+                  <span className="truncate">{typeBadge}</span>
                 </Badge>
                 {showActions && (
                   <div onClick={(e) => {
@@ -286,9 +297,10 @@ export default function PostCard({
               )}
               <Badge
                 variant="outline"
-                className={cn("text-xs", getTypeColor(post.type))}
+                className={cn("text-xs max-w-[24ch]", getTypeColor(post.type))}
+                title={typeBadge}
               >
-                {post.type}
+                <span className="truncate">{typeBadge}</span>
               </Badge>
             </div>
             <div className="flex items-center gap-1 flex-shrink-0">
@@ -346,7 +358,9 @@ export default function PostCard({
         </CardDescription>
       </CardHeader>
 
-      <CardContent className="pt-0">
+      {/* mt-auto pins the author row to the bottom when a parent stretches
+          the card (h-full flex flex-col), e.g. the homepage grid. */}
+      <CardContent className="pt-0 mt-auto">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Avatar className="h-5 w-5">

@@ -80,8 +80,8 @@ export default function PlaybooksPage() {
   const playbookTypes = [
     { key: "all", label: "All", count: data?.counts.all_count ?? 0 },
     { key: "playbook", label: "Playbooks", count: data?.counts.playbook_count ?? 0 },
-    { key: "combo", label: "Combos", count: data?.counts.combo_count ?? 0 },
     { key: "comparison", label: "Comparisons", count: data?.counts.comparison_count ?? 0 },
+    { key: "alternatives", label: "Alternatives", count: data?.counts.alternatives_count ?? 0 },
   ];
 
   const filteredTools = (toolFacets ?? []).filter((t) =>
@@ -120,7 +120,7 @@ export default function PlaybooksPage() {
       <div className="flex items-center gap-3 mb-6">
         <BookOpen className="w-7 h-7 text-primary" />
         <div>
-          <h1 className="text-2xl font-bold">Explore Playbooks</h1>
+          <h1 className="text-2xl font-bold">Explore playbooks</h1>
           <p className="text-sm text-muted-foreground">
             Step-by-step guides for using tools effectively
           </p>

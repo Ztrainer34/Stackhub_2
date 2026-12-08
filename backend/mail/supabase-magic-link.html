@@ -7,14 +7,18 @@
   placeholder for the sign-in link.
 
   Kept in the repo so the copy and styling are version-controlled alongside the
-  transactional emails in pkg/mail/mail.go, which use the same black hero,
-  black button and single 16px black type scale.
+  transactional emails in pkg/mail/mail.go, which use the same plain StackHub
+  header (no black band), deep amber #D97706 button with black text, and a
+  single 16px black type scale. Dark-mode inboxes repaint black blocks the
+  same grey as the page, so the header and button must not rely on black.
 -->
 <!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
   </head>
   <body style="margin:0;background:#f6f9fc;font-family:Inter,Arial,sans-serif">
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#f6f9fc;padding:24px 0">
@@ -24,9 +28,9 @@
 
             <!-- Hero -->
             <tr>
-              <td style="background:#000000;padding:28px 40px;text-align:center">
-                <h1 style="color:#ffffff;font-size:24px;margin:0 0 6px 0">StackHub</h1>
-                <p style="color:#ffffff;font-size:14px;line-height:1.5;margin:0">Your Hub for tools</p>
+              <td style="padding:28px 40px 4px;text-align:center">
+                <h1 style="color:#000000;font-size:24px;margin:0 0 6px 0">StackHub</h1>
+                <p style="color:#000000;font-size:14px;line-height:1.5;margin:0">Your Hub for tools</p>
               </td>
             </tr>
 
@@ -42,7 +46,7 @@
 
                 <p style="margin:0 0 24px 0">
                   <a href="{{ .ConfirmationURL }}"
-                     style="display:inline-block;background:#000000;color:#ffffff;border:1px solid #000000;text-decoration:none;font-size:15px;font-weight:600;padding:11px 22px;border-radius:6px">
+                     style="display:inline-block;background:#D97706;color:#000000;border:1px solid #D97706;text-decoration:none;font-size:15px;font-weight:600;padding:11px 22px;border-radius:6px">
                     Log in to StackHub
                   </a>
                 </p>

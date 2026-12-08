@@ -10,15 +10,17 @@
   Paste the markup below into that editor. {{ .ConfirmationURL }} is Supabase's
   placeholder for the confirmation link.
 
-  Styling matches supabase-magic-link.html and pkg/mail/mail.go: black hero,
-  black button, one 16px black type scale, no divider rules.
+  Styling matches supabase-magic-link.html and pkg/mail/mail.go: plain StackHub
+  header (no black band), deep amber #D97706 button with black text, one 16px
+  black type scale, no divider rules. Dark-mode inboxes repaint black blocks
+  the same grey as the page, so the header and button must not rely on black.
 -->
 <div style="font-family:Inter,Arial,sans-serif;background:#f6f9fc;padding:24px">
   <div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e6ebf1;border-radius:8px;overflow:hidden">
 
-    <div style="background:#000000;padding:32px 40px;text-align:center">
-      <h1 style="color:#ffffff;font-size:26px;margin:0">StackHub</h1>
-      <p style="color:#ffffff;font-size:13px;margin:6px 0 0">Your Hub for tools</p>
+    <div style="padding:32px 40px 4px;text-align:center">
+      <h1 style="color:#000000;font-size:26px;margin:0">StackHub</h1>
+      <p style="color:#000000;font-size:13px;margin:6px 0 0">Your Hub for tools</p>
     </div>
 
     <div style="padding:36px 40px">
@@ -31,7 +33,7 @@
 
       <div style="text-align:center;margin:0 0 28px">
         <a href="{{ .ConfirmationURL }}"
-           style="background:#000000;color:#ffffff;text-decoration:none;font-size:16px;font-weight:600;padding:14px 28px;border-radius:6px;display:inline-block">
+           style="background:#D97706;color:#000000;border:1px solid #D97706;text-decoration:none;font-size:16px;font-weight:600;padding:14px 28px;border-radius:6px;display:inline-block">
           Start using StackHub
         </a>
       </div>
