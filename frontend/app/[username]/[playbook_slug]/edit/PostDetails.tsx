@@ -33,13 +33,17 @@ function ToolChip({
   pending,
   canRemove,
   onRemove,
+  isSubject = false,
 }: {
   name: string;
   logoUrl: string;
   pending: boolean;
   canRemove: boolean;
   onRemove: () => void;
+  /** The tool an alternatives post is about: never removable here. */
+  isSubject?: boolean;
 }) {
+  const removable = canRemove && !isSubject;
   return (
     <span
       className={`inline-flex max-w-full items-center gap-2 rounded-md border py-1 pl-1.5 pr-1 text-sm ${
@@ -49,12 +53,19 @@ function ToolChip({
       <ToolLogo name={name} logoUrl={logoUrl} size="sm" className="shrink-0" />
       <span className="truncate">{name}</span>
       {pending && <span className="shrink-0 text-xs italic text-muted-foreground">pending review</span>}
+      {isSubject && <span className="shrink-0 text-xs italic text-muted-foreground">alternatives to</span>}
       <button
         type="button"
         onClick={onRemove}
-        disabled={!canRemove}
+        disabled={!removable}
         aria-label={`Remove ${name}`}
-        title={canRemove ? `Remove ${name}` : "A post needs at least this many tools. Add another one first."}
+        title={
+          isSubject
+            ? `This post is about ${name}, so it stays.`
+            : canRemove
+              ? `Remove ${name}`
+              : "A post needs at least this many tools. Add another one first."
+        }
         className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
         <X className="h-3.5 w-3.5" />
@@ -79,6 +90,7 @@ export function PostDetails({
   onRemoveTool,
   onSuggestTool,
   onRemoveSuggested,
+  subjectToolId,
 }: {
   type: PostType;
   goal: string;
@@ -90,6 +102,8 @@ export function PostDetails({
   onRemoveTool: (id: string) => void;
   onSuggestTool: (tool: SuggestedTool) => void;
   onRemoveSuggested: (id: string) => void;
+  /** Alternatives posts: the tool they are alternatives to. */
+  subjectToolId?: string | null;
 }) {
   const goalRef = React.useRef<HTMLTextAreaElement>(null);
 
@@ -140,6 +154,7 @@ export function PostDetails({
               pending={tool.is_ticket}
               canRemove={canRemove}
               onRemove={() => onRemoveTool(tool.id)}
+              isSubject={!!subjectToolId && tool.id === subjectToolId}
             />
           ))}
           {suggested.map((tool) => (

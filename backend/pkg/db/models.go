@@ -97,6 +97,7 @@ type Post struct {
 	LastPublish      pgtype.Timestamptz `json:"last_publish"`
 	LastDraftUpdate  pgtype.Timestamptz `json:"last_draft_update"`
 	ExperienceLevel  pgtype.Text        `json:"experience_level"`
+	SubjectToolID    pgtype.UUID        `json:"subject_tool_id"`
 }
 
 type PostComment struct {
@@ -149,6 +150,7 @@ type PostsWithTool struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           json.RawMessage    `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 }
 
 type PostsWithToolsAndTicket struct {
@@ -165,6 +167,7 @@ type PostsWithToolsAndTicket struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           interface{}        `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 }
 
 type Profile struct {

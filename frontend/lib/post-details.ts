@@ -1,4 +1,4 @@
-import { MAX_GOAL_LENGTH, type PostTool, type PostType } from "@/lib/post";
+import { MAX_GOAL_LENGTH, postTypeLabel, type PostTool, type PostType } from "@/lib/post";
 
 export { MAX_GOAL_LENGTH };
 
@@ -20,11 +20,16 @@ export function realTools(tools: PostTool[] | null | undefined): PostTool[] {
   return (tools ?? []).filter((tool) => tool && tool.id);
 }
 
+/** Counting an alternatives post's subject, which is one of its tools. */
 export function minToolsFor(type: PostType): number {
+  if (type === "alternatives") return 3;
   return type === "comparison" ? 2 : 1;
 }
 
 export function toolCountHint(type: PostType): string {
+  if (type === "alternatives") {
+    return `The tool it replaces and at least 2 alternatives, up to ${MAX_POST_TOOLS} in all`;
+  }
   const min = minToolsFor(type);
   return `At least ${min}, up to ${MAX_POST_TOOLS}`;
 }
@@ -47,7 +52,8 @@ export function validatePostDetails({
   originalGoal: string;
   toolCount: number;
 }): string[] {
-  const label = type === "comparison" ? "comparison" : "playbook";
+  const label = postTypeLabel(type).toLowerCase();
+  const article = /^[aeiou]/.test(label) ? "An" : "A";
   const problems: string[] = [];
 
   if (title.trim().length < MIN_TITLE_LENGTH) {
@@ -59,10 +65,14 @@ export function validatePostDetails({
 
   const min = minToolsFor(type);
   if (toolCount < min) {
-    problems.push(`A ${label} needs at least ${min} ${min === 1 ? "tool" : "tools"}.`);
+    problems.push(
+      type === "alternatives"
+        ? "An alternative needs the tool it replaces and at least 2 alternatives."
+        : `${article} ${label} needs at least ${min} ${min === 1 ? "tool" : "tools"}.`
+    );
   }
   if (toolCount > MAX_POST_TOOLS) {
-    problems.push(`A ${label} can have at most ${MAX_POST_TOOLS} tools.`);
+    problems.push(`${article} ${label} can have at most ${MAX_POST_TOOLS} tools.`);
   }
 
   return problems;

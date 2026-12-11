@@ -81,6 +81,7 @@ export default function PlaybooksPage() {
     { key: "all", label: "All", count: data?.counts.all_count ?? 0 },
     { key: "playbook", label: "Playbooks", count: data?.counts.playbook_count ?? 0 },
     { key: "comparison", label: "Comparisons", count: data?.counts.comparison_count ?? 0 },
+    { key: "alternatives", label: "Alternatives", count: data?.counts.alternatives_count ?? 0 },
   ];
 
   const filteredTools = (toolFacets ?? []).filter((t) =>

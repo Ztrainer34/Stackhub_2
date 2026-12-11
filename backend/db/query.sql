@@ -129,11 +129,12 @@ LIMIT 5; -- FIXME
 -- name: CreatePost :one
 -- experience_level is optional; sqlc.narg gives a nullable parameter so an
 -- unanswered dropdown stores NULL rather than an empty string that would fail
--- the CHECK constraint.
+-- the CHECK constraint. subject_tool_id is set for alternatives posts only (a
+-- CHECK constraint enforces it).
 INSERT INTO posts (
-  author_id, type, name, slug, description, experience_level
+  author_id, type, name, slug, description, experience_level, subject_tool_id
 ) VALUES (
-  $1, $2, $3, $4, $5, sqlc.narg(experience_level)
+  $1, $2, $3, $4, $5, sqlc.narg(experience_level), sqlc.narg(subject_tool_id)
 )
 RETURNING id, slug;
 
@@ -602,6 +603,8 @@ WHERE pwt.is_published
       WHERE pt.post_id = pwt.id AND pt.tool_id = sqlc.arg(tool_filter)
     )
   )
+  -- Alternatives posts about one tool (the "Alternatives to X" page).
+  AND (sqlc.narg(subject_filter)::uuid IS NULL OR pwt.subject_tool_id = sqlc.narg(subject_filter)::uuid)
   AND NOT EXISTS (
     SELECT 1 FROM tool_tickets tt
     WHERE tt.post_id = pwt.id AND tt.status IN ('pending', 'rejected')
@@ -636,6 +639,46 @@ GROUP BY t.id, t.name, t.logo_url
 ORDER BY post_count DESC, t.name ASC
 LIMIT $1;
 
+-- name: ListSimilarTools :many
+-- The generated list on /tool/{slug}/alternatives: visible tools sharing a
+-- subcategory with the tool, those sharing its MAIN subcategory (position 0)
+-- first, then by how many active stacks hold them. Stack counts leave out the
+-- excluded accounts, as on the tool page; playbook_count is published posts of
+-- any type naming the tool, with the same rule as ListPublishedPosts.
+WITH mine AS (
+  -- Retired categories only linger on hidden tools and old tickets: never match on them.
+  SELECT mtc.category_id, mtc.position FROM tool_categories mtc
+  JOIN categories mc ON mc.id = mtc.category_id
+  WHERE mtc.tool_id = sqlc.arg(tool_id)::uuid AND mc.retired_at IS NULL
+)
+SELECT
+  t.id, t.name, t.description, COALESCE(t.logo_url, '') AS logo_url,
+  bool_or(m.position = 0)::boolean AS shares_main_category,
+  (
+    SELECT COUNT(*) FROM stack_items si
+    JOIN profiles sp ON sp.id = si.profile_id
+    WHERE si.tool_id = t.id AND sp.username <> ALL(sqlc.arg(excluded)::text[])
+  )::int AS stack_count,
+  (
+    SELECT COUNT(*) FROM post_tools pt
+    JOIN posts p ON p.id = pt.post_id
+    JOIN profiles pa ON pa.id = p.author_id
+    WHERE pt.tool_id = t.id AND p.is_published
+      AND pa.username <> ALL(sqlc.arg(excluded)::text[])
+      AND NOT EXISTS (
+        SELECT 1 FROM tool_tickets tt
+        WHERE tt.post_id = p.id AND tt.status IN ('pending', 'rejected')
+      )
+  )::int AS playbook_count
+FROM tools t
+JOIN tool_categories tc ON tc.tool_id = t.id
+JOIN mine m ON m.category_id = tc.category_id
+WHERE t.id <> sqlc.arg(tool_id)::uuid
+  AND t.hidden_at IS NULL
+GROUP BY t.id, t.name, t.description, t.logo_url
+ORDER BY shares_main_category DESC, stack_count DESC, playbook_count DESC, t.name ASC
+LIMIT sqlc.arg(row_limit);
+
 -- name: GetPublishedPostTypeCounts :one
 -- Counts for the /playbooks filter chips. There is no combo_count any more:
 -- the type was folded into 'playbook', so a combo column would now always
@@ -643,7 +686,8 @@ LIMIT $1;
 SELECT
   COUNT(*)::int AS all_count,
   COUNT(*) FILTER (WHERE p.type = 'playbook')::int AS playbook_count,
-  COUNT(*) FILTER (WHERE p.type = 'comparison')::int AS comparison_count
+  COUNT(*) FILTER (WHERE p.type = 'comparison')::int AS comparison_count,
+  COUNT(*) FILTER (WHERE p.type = 'alternatives')::int AS alternatives_count
 FROM posts p
 JOIN profiles au ON au.id = p.author_id
 WHERE p.is_published
@@ -969,9 +1013,15 @@ ON CONFLICT (post_id, tool_id) DO NOTHING;
 -- name: GetPostTypeForToolEdit :one
 -- FOR UPDATE so two concurrent tool edits cannot each remove a tool and leave
 -- the post under its minimum. No row means it is not the caller's post.
-SELECT type AS post_type FROM posts
+SELECT type AS post_type, subject_tool_id FROM posts
 WHERE id = sqlc.arg(post_id) AND author_id = sqlc.arg(author_id)
 FOR UPDATE;
+
+-- name: SetPostSubjectTool :exec
+-- Changes an alternatives post's subject. Called inside setTools after the row
+-- was locked by GetPostTypeForToolEdit and the author checked there.
+UPDATE posts SET subject_tool_id = sqlc.arg(subject_tool_id), updated_at = now()
+WHERE id = sqlc.arg(post_id) AND type = 'alternatives';
 
 -- name: ListPostTicketsByID :many
 -- The state of the suggestions an edit wants to keep, which may have changed
@@ -1105,7 +1155,7 @@ ON CONFLICT (profile_id, tool_id) DO UPDATE SET position = EXCLUDED.position;
 
 -- name: ListUserKeyPlaybooks :many
 SELECT
-  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools
+  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools, pwt.subject_tool_id
 FROM posts_with_tools pwt
 JOIN key_playbooks kp ON kp.post_id = pwt.id
 JOIN profiles p ON p.id = kp.profile_id

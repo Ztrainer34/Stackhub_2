@@ -30,6 +30,10 @@ type CreatePostWithSuggestedToolsForm struct {
 	// Optional. Empty string means "not answered" and is stored as NULL.
 	// See ValidExperienceLevels for the accepted values.
 	ExperienceLevel string `json:"experience_level"`
+	// The tool an alternatives post is about ("Alternatives to X"). Required
+	// for that type, refused for the others. It must be a catalog tool, never
+	// a suggestion, and it is linked as one of the post's tools.
+	SubjectToolID *uuid.UUID `json:"subject_tool_id"`
 }
 
 // ValidExperienceLevels mirrors the CHECK constraint on posts.experience_level.
@@ -66,6 +70,9 @@ type UpdatePostToolsForm struct {
 	Tools          []uuid.UUID         `json:"tools"`
 	TicketIDs      []uuid.UUID         `json:"ticket_ids"`
 	SuggestedTools []ticket.Suggestion `json:"suggested_tools"`
+	// Alternatives posts only, optional: a new subject, which must be in Tools.
+	// Omitted, the subject stays and must still be in Tools.
+	SubjectToolID *uuid.UUID `json:"subject_tool_id"`
 }
 
 // UploadImageFile is the uploaded image in an UploadImageResponse.

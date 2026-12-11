@@ -449,6 +449,7 @@ export default function Editor({
 
         <PostDetails
           type={post.type}
+          subjectToolId={post.subject_tool_id}
           goal={goal}
           onGoalChange={setGoal}
           onGoalDone={() => editor?.chain().focus().run()}

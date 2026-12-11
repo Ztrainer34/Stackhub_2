@@ -9,6 +9,11 @@ import { Toaster } from "@/components/ui/sonner";
 import { SiteFooter } from "@/components/site-footer";
 import { DEFAULT_OG_IMAGE } from "@/lib/og";
 import { HOME_TITLE, SITE_DESCRIPTION, SITE_URL } from "@/lib/seo";
+import { GoogleTagManager } from "@next/third-parties/google";
+import { GTM_ID, analyticsEnabled, consentDefaultsScript } from "@/lib/analytics";
+import { STORAGE_KEY as CONSENT_STORAGE_KEY } from "@/lib/cookie-consent";
+import { PostHogBridge } from "@/components/analytics/posthog-bridge";
+import { CookieBanner } from "@/components/analytics/cookie-banner";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -52,6 +57,15 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className="h-full">
+      {GTM_ID && (
+        <head>
+          {/* Consent Mode defaults: must run before Tag Manager loads. */}
+          <script
+            dangerouslySetInnerHTML={{ __html: consentDefaultsScript(CONSENT_STORAGE_KEY) }}
+          />
+        </head>
+      )}
+      {GTM_ID && <GoogleTagManager gtmId={GTM_ID} />}
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen flex flex-col`}
       >
@@ -61,6 +75,12 @@ export default async function RootLayout({
           <SiteFooter />
           <OnboardingModal />
           <Toaster />
+          {analyticsEnabled && (
+            <>
+              <PostHogBridge />
+              <CookieBanner />
+            </>
+          )}
         </Providers>
       </body>
     </html>

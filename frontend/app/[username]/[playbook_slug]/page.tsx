@@ -1,6 +1,7 @@
 import VisitorActions from "./VisitorActions";
 import Link from "next/link";
-import { getPostWithRedirectInfo, getPostContent, getPostDraftContent } from "@/lib/post";
+import { getPostWithRedirectInfo, getPostContent, getPostDraftContent, postSubject } from "@/lib/post";
+import { toolHref } from "@/lib/tool";
 import { Separator } from "@/components/ui/separator";
 import { getUserFromUsername } from "@/lib/user";
 import { getServerAuthState } from "@/lib/auth-server";
@@ -167,7 +168,12 @@ export default async function PlaybookPage({
           </div>
 
           <div className="flex items-center gap-3">
-            <Badge variant="outline" className="p-2">{post.type}</Badge>
+            <Badge variant="outline" className="p-2">{post.type === "alternatives" ? "alternative" : post.type}</Badge>
+            {postSubject(post) && (
+              <Link href={toolHref(postSubject(post)!)} className="text-sm text-muted-foreground hover:underline">
+                Alternatives to {postSubject(post)!.name}
+              </Link>
+            )}
             {updatedDate && (
               <span className="flex items-center gap-1 text-sm text-muted-foreground">
                 <Clock className="h-3.5 w-3.5" />

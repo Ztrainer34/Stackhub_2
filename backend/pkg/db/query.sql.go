@@ -404,9 +404,9 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 const createPost = `-- name: CreatePost :one
 
 INSERT INTO posts (
-  author_id, type, name, slug, description, experience_level
+  author_id, type, name, slug, description, experience_level, subject_tool_id
 ) VALUES (
-  $1, $2, $3, $4, $5, $6
+  $1, $2, $3, $4, $5, $6, $7
 )
 RETURNING id, slug
 `
@@ -418,6 +418,7 @@ type CreatePostParams struct {
 	Slug            string      `json:"slug"`
 	Description     string      `json:"description"`
 	ExperienceLevel pgtype.Text `json:"experience_level"`
+	SubjectToolID   pgtype.UUID `json:"subject_tool_id"`
 }
 
 type CreatePostRow struct {
@@ -428,7 +429,8 @@ type CreatePostRow struct {
 // FIXME
 // experience_level is optional; sqlc.narg gives a nullable parameter so an
 // unanswered dropdown stores NULL rather than an empty string that would fail
-// the CHECK constraint.
+// the CHECK constraint. subject_tool_id is set for alternatives posts only (a
+// CHECK constraint enforces it).
 func (q *Queries) CreatePost(ctx context.Context, arg CreatePostParams) (CreatePostRow, error) {
 	row := q.db.QueryRow(ctx, createPost,
 		arg.AuthorID,
@@ -437,6 +439,7 @@ func (q *Queries) CreatePost(ctx context.Context, arg CreatePostParams) (CreateP
 		arg.Slug,
 		arg.Description,
 		arg.ExperienceLevel,
+		arg.SubjectToolID,
 	)
 	var i CreatePostRow
 	err := row.Scan(&i.ID, &i.Slug)
@@ -1254,7 +1257,7 @@ func (q *Queries) GetPopularTools(ctx context.Context, pageLimit int32) ([]GetPo
 }
 
 const getPost = `-- name: GetPost :one
-SELECT id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools
+SELECT id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools, subject_tool_id
 FROM posts_with_tools_and_tickets
 WHERE id = $1 AND (is_published OR author_id = $2)
 `
@@ -1283,6 +1286,7 @@ func (q *Queries) GetPost(ctx context.Context, arg GetPostParams) (PostsWithTool
 		&i.IsPublished,
 		&i.AuthorUsername,
 		&i.Tools,
+		&i.SubjectToolID,
 	)
 	return i, err
 }
@@ -1352,7 +1356,7 @@ func (q *Queries) GetPostMetadataForUser(ctx context.Context, arg GetPostMetadat
 }
 
 const getPostTypeForToolEdit = `-- name: GetPostTypeForToolEdit :one
-SELECT type AS post_type FROM posts
+SELECT type AS post_type, subject_tool_id FROM posts
 WHERE id = $1 AND author_id = $2
 FOR UPDATE
 `
@@ -1362,13 +1366,18 @@ type GetPostTypeForToolEditParams struct {
 	AuthorID uuid.UUID `json:"author_id"`
 }
 
+type GetPostTypeForToolEditRow struct {
+	PostType      string      `json:"post_type"`
+	SubjectToolID pgtype.UUID `json:"subject_tool_id"`
+}
+
 // FOR UPDATE so two concurrent tool edits cannot each remove a tool and leave
 // the post under its minimum. No row means it is not the caller's post.
-func (q *Queries) GetPostTypeForToolEdit(ctx context.Context, arg GetPostTypeForToolEditParams) (string, error) {
+func (q *Queries) GetPostTypeForToolEdit(ctx context.Context, arg GetPostTypeForToolEditParams) (GetPostTypeForToolEditRow, error) {
 	row := q.db.QueryRow(ctx, getPostTypeForToolEdit, arg.PostID, arg.AuthorID)
-	var post_type string
-	err := row.Scan(&post_type)
-	return post_type, err
+	var i GetPostTypeForToolEditRow
+	err := row.Scan(&i.PostType, &i.SubjectToolID)
+	return i, err
 }
 
 const getProfile = `-- name: GetProfile :one
@@ -1607,7 +1616,8 @@ const getPublishedPostTypeCounts = `-- name: GetPublishedPostTypeCounts :one
 SELECT
   COUNT(*)::int AS all_count,
   COUNT(*) FILTER (WHERE p.type = 'playbook')::int AS playbook_count,
-  COUNT(*) FILTER (WHERE p.type = 'comparison')::int AS comparison_count
+  COUNT(*) FILTER (WHERE p.type = 'comparison')::int AS comparison_count,
+  COUNT(*) FILTER (WHERE p.type = 'alternatives')::int AS alternatives_count
 FROM posts p
 JOIN profiles au ON au.id = p.author_id
 WHERE p.is_published
@@ -1634,9 +1644,10 @@ type GetPublishedPostTypeCountsParams struct {
 }
 
 type GetPublishedPostTypeCountsRow struct {
-	AllCount        int32 `json:"all_count"`
-	PlaybookCount   int32 `json:"playbook_count"`
-	ComparisonCount int32 `json:"comparison_count"`
+	AllCount          int32 `json:"all_count"`
+	PlaybookCount     int32 `json:"playbook_count"`
+	ComparisonCount   int32 `json:"comparison_count"`
+	AlternativesCount int32 `json:"alternatives_count"`
 }
 
 // Counts for the /playbooks filter chips. There is no combo_count any more:
@@ -1645,7 +1656,12 @@ type GetPublishedPostTypeCountsRow struct {
 func (q *Queries) GetPublishedPostTypeCounts(ctx context.Context, arg GetPublishedPostTypeCountsParams) (GetPublishedPostTypeCountsRow, error) {
 	row := q.db.QueryRow(ctx, getPublishedPostTypeCounts, arg.Excluded, arg.UseToolFilter, arg.ToolFilter)
 	var i GetPublishedPostTypeCountsRow
-	err := row.Scan(&i.AllCount, &i.PlaybookCount, &i.ComparisonCount)
+	err := row.Scan(
+		&i.AllCount,
+		&i.PlaybookCount,
+		&i.ComparisonCount,
+		&i.AlternativesCount,
+	)
 	return i, err
 }
 
@@ -2453,7 +2469,7 @@ func (q *Queries) GetTopCategories(ctx context.Context, limit int32) ([]GetTopCa
 }
 
 const getTopPosts = `-- name: GetTopPosts :many
-SELECT id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools
+SELECT id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools, subject_tool_id
 FROM posts_with_tools
 WHERE is_published
 ORDER BY updated_at DESC
@@ -2483,6 +2499,7 @@ func (q *Queries) GetTopPosts(ctx context.Context, limit int32) ([]PostsWithTool
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 		); err != nil {
 			return nil, err
 		}
@@ -2499,7 +2516,7 @@ WITH user_embedding AS (
   SELECT embedding FROM profiles WHERE id = $1
 )
 SELECT
-  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools,
+  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools, pwt.subject_tool_id,
   (1 - (user_embedding.embedding <=> p.embedding))::REAL AS cosine_similarity,
   $3::boolean AND EXISTS(SELECT 1 FROM post_stars ps WHERE ps.post_id = pwt.id AND ps.liker_id = $1) AS is_starred
 FROM
@@ -2540,6 +2557,7 @@ type GetTopRecommendedPostsRow struct {
 	IsPublished      pgtype.Bool        `json:"is_published"`
 	AuthorUsername   string             `json:"author_username"`
 	Tools            interface{}        `json:"tools"`
+	SubjectToolID    pgtype.UUID        `json:"subject_tool_id"`
 	CosineSimilarity float32            `json:"cosine_similarity"`
 	IsStarred        pgtype.Bool        `json:"is_starred"`
 }
@@ -2567,6 +2585,7 @@ func (q *Queries) GetTopRecommendedPosts(ctx context.Context, arg GetTopRecommen
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 			&i.CosineSimilarity,
 			&i.IsStarred,
 		); err != nil {
@@ -2866,7 +2885,7 @@ func (q *Queries) GetTrendingPlaybooksForUser(ctx context.Context, arg GetTrendi
 }
 
 const getTrendingPosts = `-- name: GetTrendingPosts :many
-SELECT pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools
+SELECT pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools, pwt.subject_tool_id
 FROM posts_with_tools pwt
 JOIN profiles au ON au.id = pwt.author_id
 WHERE pwt.is_published
@@ -2924,6 +2943,7 @@ func (q *Queries) GetTrendingPosts(ctx context.Context, arg GetTrendingPostsPara
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 		); err != nil {
 			return nil, err
 		}
@@ -3244,7 +3264,7 @@ func (q *Queries) GetUserNotifications(ctx context.Context, arg GetUserNotificat
 
 const getUserPost = `-- name: GetUserPost :one
 SELECT 
-  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools,
+  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools, subject_tool_id,
   $3::boolean AND EXISTS(SELECT 1 FROM post_stars ps WHERE ps.post_id = pwt.id AND ps.liker_id = $4) AS is_starred
 FROM posts_with_tools_and_tickets pwt
 WHERE author_username = $1 AND slug = $2 AND (($3::boolean AND author_id = $4) OR is_published)
@@ -3271,6 +3291,7 @@ type GetUserPostRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           interface{}        `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	IsStarred       pgtype.Bool        `json:"is_starred"`
 }
 
@@ -3296,6 +3317,7 @@ func (q *Queries) GetUserPost(ctx context.Context, arg GetUserPostParams) (GetUs
 		&i.IsPublished,
 		&i.AuthorUsername,
 		&i.Tools,
+		&i.SubjectToolID,
 		&i.IsStarred,
 	)
 	return i, err
@@ -3303,7 +3325,7 @@ func (q *Queries) GetUserPost(ctx context.Context, arg GetUserPostParams) (GetUs
 
 const getUserPostByOldSlug = `-- name: GetUserPostByOldSlug :one
 SELECT 
-  p.id, p.type, p.name, p.slug, p.description, p.updated_at, p.created_at, p.last_draft_update, p.last_publish, p.author_id, p.is_published, p.author_username, p.tools,
+  p.id, p.type, p.name, p.slug, p.description, p.updated_at, p.created_at, p.last_draft_update, p.last_publish, p.author_id, p.is_published, p.author_username, p.tools, p.subject_tool_id,
   $3::boolean AND EXISTS(SELECT 1 FROM post_stars ps WHERE ps.post_id = p.id AND ps.liker_id = $4) AS is_starred
 FROM post_slug_history h
 JOIN posts_with_tools_and_tickets p ON h.post_id = p.id
@@ -3332,6 +3354,7 @@ type GetUserPostByOldSlugRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           interface{}        `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	IsStarred       pgtype.Bool        `json:"is_starred"`
 }
 
@@ -3357,6 +3380,7 @@ func (q *Queries) GetUserPostByOldSlug(ctx context.Context, arg GetUserPostByOld
 		&i.IsPublished,
 		&i.AuthorUsername,
 		&i.Tools,
+		&i.SubjectToolID,
 		&i.IsStarred,
 	)
 	return i, err
@@ -3409,7 +3433,7 @@ func (q *Queries) GetUserPostCounts(ctx context.Context, arg GetUserPostCountsPa
 
 const getUserPostDirect = `-- name: GetUserPostDirect :one
 SELECT 
-  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools,
+  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools, subject_tool_id,
   $3::boolean AND EXISTS(SELECT 1 FROM post_stars ps WHERE ps.post_id = pwt.id AND ps.liker_id = $4) AS is_starred
 FROM posts_with_tools_and_tickets pwt
 WHERE author_username = $1 AND slug = $2 AND (($3::boolean AND author_id = $4) OR is_published)
@@ -3436,6 +3460,7 @@ type GetUserPostDirectRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           interface{}        `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	IsStarred       pgtype.Bool        `json:"is_starred"`
 }
 
@@ -3461,6 +3486,7 @@ func (q *Queries) GetUserPostDirect(ctx context.Context, arg GetUserPostDirectPa
 		&i.IsPublished,
 		&i.AuthorUsername,
 		&i.Tools,
+		&i.SubjectToolID,
 		&i.IsStarred,
 	)
 	return i, err
@@ -3877,7 +3903,7 @@ func (q *Queries) ListPosts(ctx context.Context) ([]ListPostsRow, error) {
 
 const listPublishedPosts = `-- name: ListPublishedPosts :many
 SELECT
-  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools,
+  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools, pwt.subject_tool_id,
   COUNT(*) OVER() AS total_count
 FROM posts_with_tools pwt
 WHERE pwt.is_published
@@ -3894,31 +3920,34 @@ WHERE pwt.is_published
       WHERE pt.post_id = pwt.id AND pt.tool_id = $7
     )
   )
+  -- Alternatives posts about one tool (the "Alternatives to X" page).
+  AND ($8::uuid IS NULL OR pwt.subject_tool_id = $8::uuid)
   AND NOT EXISTS (
     SELECT 1 FROM tool_tickets tt
     WHERE tt.post_id = pwt.id AND tt.status IN ('pending', 'rejected')
   )
   -- Empty unless the caller asks for the showcase (no test accounts).
-  AND pwt.author_username <> ALL($8::text[])
+  AND pwt.author_username <> ALL($9::text[])
 ORDER BY
-  CASE WHEN $9::text = 'name' THEN pwt.name END ASC,
-  CASE WHEN $9::text = 'created' THEN pwt.created_at END DESC,
-  CASE WHEN $9::text = 'stars'
+  CASE WHEN $10::text = 'name' THEN pwt.name END ASC,
+  CASE WHEN $10::text = 'created' THEN pwt.created_at END DESC,
+  CASE WHEN $10::text = 'stars'
     THEN (SELECT COUNT(*) FROM post_stars ps WHERE ps.post_id = pwt.id) END DESC,
   pwt.updated_at DESC
 LIMIT $1 OFFSET $2
 `
 
 type ListPublishedPostsParams struct {
-	Limit         int32     `json:"limit"`
-	Offset        int32     `json:"offset"`
-	UseTypeFilter bool      `json:"use_type_filter"`
-	TypeFilter    string    `json:"type_filter"`
-	Search        string    `json:"search"`
-	UseToolFilter bool      `json:"use_tool_filter"`
-	ToolFilter    uuid.UUID `json:"tool_filter"`
-	Excluded      []string  `json:"excluded"`
-	Sort          string    `json:"sort"`
+	Limit         int32       `json:"limit"`
+	Offset        int32       `json:"offset"`
+	UseTypeFilter bool        `json:"use_type_filter"`
+	TypeFilter    string      `json:"type_filter"`
+	Search        string      `json:"search"`
+	UseToolFilter bool        `json:"use_tool_filter"`
+	ToolFilter    uuid.UUID   `json:"tool_filter"`
+	SubjectFilter pgtype.UUID `json:"subject_filter"`
+	Excluded      []string    `json:"excluded"`
+	Sort          string      `json:"sort"`
 }
 
 type ListPublishedPostsRow struct {
@@ -3935,6 +3964,7 @@ type ListPublishedPostsRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           json.RawMessage    `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	TotalCount      int64              `json:"total_count"`
 }
 
@@ -3950,6 +3980,7 @@ func (q *Queries) ListPublishedPosts(ctx context.Context, arg ListPublishedPosts
 		arg.Search,
 		arg.UseToolFilter,
 		arg.ToolFilter,
+		arg.SubjectFilter,
 		arg.Excluded,
 		arg.Sort,
 	)
@@ -3974,7 +4005,93 @@ func (q *Queries) ListPublishedPosts(ctx context.Context, arg ListPublishedPosts
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 			&i.TotalCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSimilarTools = `-- name: ListSimilarTools :many
+WITH mine AS (
+  -- Retired categories only linger on hidden tools and old tickets: never match on them.
+  SELECT mtc.category_id, mtc.position FROM tool_categories mtc
+  JOIN categories mc ON mc.id = mtc.category_id
+  WHERE mtc.tool_id = $2::uuid AND mc.retired_at IS NULL
+)
+SELECT
+  t.id, t.name, t.description, COALESCE(t.logo_url, '') AS logo_url,
+  bool_or(m.position = 0)::boolean AS shares_main_category,
+  (
+    SELECT COUNT(*) FROM stack_items si
+    JOIN profiles sp ON sp.id = si.profile_id
+    WHERE si.tool_id = t.id AND sp.username <> ALL($1::text[])
+  )::int AS stack_count,
+  (
+    SELECT COUNT(*) FROM post_tools pt
+    JOIN posts p ON p.id = pt.post_id
+    JOIN profiles pa ON pa.id = p.author_id
+    WHERE pt.tool_id = t.id AND p.is_published
+      AND pa.username <> ALL($1::text[])
+      AND NOT EXISTS (
+        SELECT 1 FROM tool_tickets tt
+        WHERE tt.post_id = p.id AND tt.status IN ('pending', 'rejected')
+      )
+  )::int AS playbook_count
+FROM tools t
+JOIN tool_categories tc ON tc.tool_id = t.id
+JOIN mine m ON m.category_id = tc.category_id
+WHERE t.id <> $2::uuid
+  AND t.hidden_at IS NULL
+GROUP BY t.id, t.name, t.description, t.logo_url
+ORDER BY shares_main_category DESC, stack_count DESC, playbook_count DESC, t.name ASC
+LIMIT $3
+`
+
+type ListSimilarToolsParams struct {
+	Excluded []string  `json:"excluded"`
+	ToolID   uuid.UUID `json:"tool_id"`
+	RowLimit int32     `json:"row_limit"`
+}
+
+type ListSimilarToolsRow struct {
+	ID                 uuid.UUID   `json:"id"`
+	Name               string      `json:"name"`
+	Description        pgtype.Text `json:"description"`
+	LogoUrl            string      `json:"logo_url"`
+	SharesMainCategory bool        `json:"shares_main_category"`
+	StackCount         int32       `json:"stack_count"`
+	PlaybookCount      int32       `json:"playbook_count"`
+}
+
+// The generated list on /tool/{slug}/alternatives: visible tools sharing a
+// subcategory with the tool, those sharing its MAIN subcategory (position 0)
+// first, then by how many active stacks hold them. Stack counts leave out the
+// excluded accounts, as on the tool page; playbook_count is published posts of
+// any type naming the tool, with the same rule as ListPublishedPosts.
+func (q *Queries) ListSimilarTools(ctx context.Context, arg ListSimilarToolsParams) ([]ListSimilarToolsRow, error) {
+	rows, err := q.db.Query(ctx, listSimilarTools, arg.Excluded, arg.ToolID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSimilarToolsRow
+	for rows.Next() {
+		var i ListSimilarToolsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.LogoUrl,
+			&i.SharesMainCategory,
+			&i.StackCount,
+			&i.PlaybookCount,
 		); err != nil {
 			return nil, err
 		}
@@ -4453,7 +4570,7 @@ func (q *Queries) ListUserFollowedTools(ctx context.Context, username string) ([
 
 const listUserKeyPlaybooks = `-- name: ListUserKeyPlaybooks :many
 SELECT
-  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools
+  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools, pwt.subject_tool_id
 FROM posts_with_tools pwt
 JOIN key_playbooks kp ON kp.post_id = pwt.id
 JOIN profiles p ON p.id = kp.profile_id
@@ -4484,6 +4601,7 @@ func (q *Queries) ListUserKeyPlaybooks(ctx context.Context, username string) ([]
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 		); err != nil {
 			return nil, err
 		}
@@ -4599,7 +4717,7 @@ func (q *Queries) ListUserOldStack(ctx context.Context, username string) ([]List
 
 const listUserPosts = `-- name: ListUserPosts :many
 SELECT
-  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools,
+  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools, subject_tool_id,
   COUNT(*) OVER() AS total_count
 FROM posts_with_tools
 WHERE
@@ -4639,6 +4757,7 @@ type ListUserPostsRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           json.RawMessage    `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	TotalCount      int64              `json:"total_count"`
 }
 
@@ -4673,6 +4792,7 @@ func (q *Queries) ListUserPosts(ctx context.Context, arg ListUserPostsParams) ([
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 			&i.TotalCount,
 		); err != nil {
 			return nil, err
@@ -4687,7 +4807,7 @@ func (q *Queries) ListUserPosts(ctx context.Context, arg ListUserPostsParams) ([
 
 const listUserPostsByApprovalStatus = `-- name: ListUserPostsByApprovalStatus :many
 SELECT
-  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools,
+  id, type, name, slug, description, updated_at, created_at, last_draft_update, last_publish, author_id, is_published, author_username, tools, subject_tool_id,
   COUNT(*) OVER() AS total_count
 FROM posts_with_tools_and_tickets
 WHERE
@@ -4732,6 +4852,7 @@ type ListUserPostsByApprovalStatusRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           interface{}        `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	TotalCount      int64              `json:"total_count"`
 }
 
@@ -4769,6 +4890,7 @@ func (q *Queries) ListUserPostsByApprovalStatus(ctx context.Context, arg ListUse
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 			&i.TotalCount,
 		); err != nil {
 			return nil, err
@@ -4835,7 +4957,7 @@ func (q *Queries) ListUserStack(ctx context.Context, username string) ([]ListUse
 
 const listUserStarredPosts = `-- name: ListUserStarredPosts :many
 SELECT
-  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools,
+  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools, pwt.subject_tool_id,
   COALESCE((
     SELECT jsonb_agg(DISTINCT jsonb_build_object('id', c.id, 'name', c.name))
     FROM post_tools pt
@@ -4871,6 +4993,7 @@ type ListUserStarredPostsRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           json.RawMessage    `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	Categories      interface{}        `json:"categories"`
 	TotalCount      int64              `json:"total_count"`
 }
@@ -4898,6 +5021,7 @@ func (q *Queries) ListUserStarredPosts(ctx context.Context, arg ListUserStarredP
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 			&i.Categories,
 			&i.TotalCount,
 		); err != nil {
@@ -5336,7 +5460,7 @@ func (q *Queries) SavePostDraft(ctx context.Context, arg SavePostDraftParams) (i
 
 const searchPost = `-- name: SearchPost :many
 SELECT 
-  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools,
+  pwt.id, pwt.type, pwt.name, pwt.slug, pwt.description, pwt.updated_at, pwt.created_at, pwt.last_draft_update, pwt.last_publish, pwt.author_id, pwt.is_published, pwt.author_username, pwt.tools, pwt.subject_tool_id,
   ts_rank_cd((SELECT content_vector FROM posts WHERE id = pwt.id), websearch_to_tsquery('english', $1)) AS rank,
   COUNT(*) OVER() AS total_count,
   -- User status
@@ -5371,6 +5495,7 @@ type SearchPostRow struct {
 	IsPublished     pgtype.Bool        `json:"is_published"`
 	AuthorUsername  string             `json:"author_username"`
 	Tools           json.RawMessage    `json:"tools"`
+	SubjectToolID   pgtype.UUID        `json:"subject_tool_id"`
 	Rank            float32            `json:"rank"`
 	TotalCount      int64              `json:"total_count"`
 	IsStarred       pgtype.Bool        `json:"is_starred"`
@@ -5405,6 +5530,7 @@ func (q *Queries) SearchPost(ctx context.Context, arg SearchPostParams) ([]Searc
 			&i.IsPublished,
 			&i.AuthorUsername,
 			&i.Tools,
+			&i.SubjectToolID,
 			&i.Rank,
 			&i.TotalCount,
 			&i.IsStarred,
@@ -5560,6 +5686,23 @@ func (q *Queries) SearchTool(ctx context.Context, arg SearchToolParams) ([]Searc
 		return nil, err
 	}
 	return items, nil
+}
+
+const setPostSubjectTool = `-- name: SetPostSubjectTool :exec
+UPDATE posts SET subject_tool_id = $1, updated_at = now()
+WHERE id = $2 AND type = 'alternatives'
+`
+
+type SetPostSubjectToolParams struct {
+	SubjectToolID pgtype.UUID `json:"subject_tool_id"`
+	PostID        uuid.UUID   `json:"post_id"`
+}
+
+// Changes an alternatives post's subject. Called inside setTools after the row
+// was locked by GetPostTypeForToolEdit and the author checked there.
+func (q *Queries) SetPostSubjectTool(ctx context.Context, arg SetPostSubjectToolParams) error {
+	_, err := q.db.Exec(ctx, setPostSubjectTool, arg.SubjectToolID, arg.PostID)
+	return err
 }
 
 const setProfileAvatar = `-- name: SetProfileAvatar :exec

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ToolLogo } from "@/components/tool-logo";
 import { toolHref } from "@/lib/tool";
-import type { PostTool, PostType } from "@/lib/post";
+import { postTypeLabel, type PostTool, type PostType } from "@/lib/post";
 
 // The tools picked in the "Tools featured" step of the creation form, shown
 // on the post page (draft and published). The chips match the ones on the
@@ -18,7 +18,7 @@ export function PostTools({
 
   return (
     <div className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium">Tools featured in this {type}</h2>
+      <h2 className="text-sm font-medium">Tools featured in this {postTypeLabel(type).toLowerCase()}</h2>
 
       <div className="flex flex-wrap items-center gap-2">
         {tools.map((tool) =>

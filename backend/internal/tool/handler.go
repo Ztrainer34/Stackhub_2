@@ -530,6 +530,42 @@ func (h *Handler) ListToolStacks(w http.ResponseWriter, r *http.Request) {
 	}{Stacks: rows, TotalCount: total})
 }
 
+// maxSimilarTools caps the generated list on /tool/{slug}/alternatives.
+const maxSimilarTools = 10
+
+// ListSimilarTools is the generated half of the "Alternatives to {tool}" page:
+// up to 10 visible tools sharing a subcategory with it, with their stack and
+// post counts (test accounts left out). The posts on that page come from
+// GET /posts?subject={id}.
+func (h *Handler) ListSimilarTools(w http.ResponseWriter, r *http.Request) {
+	id, err := h.resolveToolID(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "Tool not found", http.StatusNotFound)
+		return
+	}
+
+	rows, err := h.Queries.ListSimilarTools(r.Context(), db.ListSimilarToolsParams{
+		ToolID:   id,
+		RowLimit: maxSimilarTools,
+		Excluded: curation.ExcludedUsernames(),
+	})
+	if err != nil {
+		log.Println(err)
+		http.Error(w, "Failed to list similar tools", http.StatusInternalServerError)
+		return
+	}
+	if rows == nil {
+		rows = []db.ListSimilarToolsRow{}
+	}
+
+	// The same for everyone.
+	httpx.CachePublic(w, 60, 300)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(struct {
+		Tools []db.ListSimilarToolsRow `json:"tools"`
+	}{Tools: rows})
+}
+
 // RequestAffiliateLink records that the signed-in user wants a personal
 // affiliate link for the tool. Asking twice is a no-op.
 func (h *Handler) RequestAffiliateLink(w http.ResponseWriter, r *http.Request) {

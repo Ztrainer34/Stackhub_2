@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "About | StackHub",
   description:
     "StackHub is where GTM people show their tool stack and learn from everyone else's. Share your stack, publish playbooks and see what works for other pros.",
+  alternates: { canonical: "/about" },
 };
 
 // Not a LegalDoc: that component carries a nav across privacy, terms and

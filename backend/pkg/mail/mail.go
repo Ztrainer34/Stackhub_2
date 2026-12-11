@@ -46,7 +46,8 @@ type WelcomeData struct {
 // emailShell wraps body HTML in the shared StackHub layout.
 func emailShell(body string) string {
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/>` +
-		`<meta name="viewport" content="width=device-width,initial-scale=1"/></head>` +
+		`<meta name="viewport" content="width=device-width,initial-scale=1"/>` +
+		`<meta name="color-scheme" content="light dark"/><meta name="supported-color-schemes" content="light dark"/></head>` +
 		`<body style="margin:0;background:#f6f9fc;font-family:Inter,Arial,sans-serif">` +
 		`<table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#f6f9fc;padding:24px 0"><tr><td align="center">` +
 		`<table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="max-width:600px;background:#ffffff;border:1px solid #e6ebf1;border-radius:8px;overflow:hidden">` +
@@ -61,10 +62,14 @@ const siteURL = "https://stackhub.me"
 // emailHeader is the logo row of every email, linking to the site. It is fixed
 // text: never build any of it from user input, because the link-safety tests
 // set it aside before counting the links in an email.
-const emailHeader = `<tr><td style="background:#000000;padding:28px 40px;text-align:center">` +
+//
+// No black band behind it: dark-mode inboxes (Gmail mobile) repaint dark
+// backgrounds the same grey as the page, which hid the band and its white text.
+// Black text on the white card is simply flipped to light text instead.
+const emailHeader = `<tr><td style="padding:28px 40px 4px;text-align:center">` +
 	`<a href="` + siteURL + `" style="text-decoration:none">` +
 	`<img src="` + siteURL + `/email-logo.png" width="48" height="48" alt="" style="display:block;margin:0 auto 10px;border:0"/>` +
-	`<h1 style="color:#ffffff;font-size:24px;margin:0">StackHub</h1></a></td></tr>`
+	`<h1 style="color:#000000;font-size:24px;margin:0">StackHub</h1></a></td></tr>`
 
 // nameLink renders the actor's display name as a link to their profile (falls
 // back to bold text when the username is unknown).
@@ -83,12 +88,15 @@ func nameLink(name, username string) string {
 // one closed the attribute and let a user write their own markup — a fake
 // "verify your account" link — into an email sent from StackHub's domain.
 func ctaButton(href, label string, primary bool) string {
-	bg := "#000000"
-	color := "#ffffff"
-	border := "#000000"
+	// Deep amber (the star colour family) with black text: a mid-tone that
+	// dark-mode inboxes leave alone, so the button stays visible in both modes.
+	// A black button vanished in Gmail's dark mode.
+	bg := "#D97706"
+	color := "#000000"
+	border := "#D97706"
 	if !primary {
 		bg = "#ffffff"
-		color = "#000000"
+		border = "#000000"
 	}
 	return fmt.Sprintf(
 		`<a href="%s" style="display:inline-block;background:%s;color:%s;border:1px solid %s;text-decoration:none;font-size:15px;font-weight:600;padding:11px 22px;border-radius:6px;margin:0 8px 8px 0">%s</a>`,

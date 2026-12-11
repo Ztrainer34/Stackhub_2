@@ -11,7 +11,25 @@ export interface PostTool {
 
 // "combo" was removed: it meant a playbook about several tools, which a
 // playbook now simply is. Existing combos were reclassified by migration.
-export type PostType = "playbook" | "comparison"
+// "alternatives" is "Alternatives to X": one subject tool (subject_tool_id)
+// and at least two tools to use instead.
+export type PostType = "playbook" | "comparison" | "alternatives"
+
+/** How a type is named on its own ("Playbook", "Comparison", "Alternative"). */
+export const postTypeLabels = {
+  playbook: "Playbook",
+  comparison: "Comparison",
+  alternatives: "Alternative",
+} as const satisfies Record<PostType, string>;
+
+export function postTypeLabel(type: PostType): string {
+  return postTypeLabels[type] ?? type;
+}
+
+/** The default title of an alternatives post, until the author edits it. */
+export function alternativesTitle(subjectName: string): string {
+  return `Alternatives to ${subjectName}`;
+}
 
 // The post's `description` is called its "goal" everywhere it is edited: the
 // creation form and the rename dialog share this wording and limit.
@@ -22,10 +40,12 @@ export const goalPlaceholders = {
     "e.g. Know from which company your website visitors come from thanks to Hubspot",
   comparison:
     "e.g. Decide whether HubSpot or Pipedrive is the better CRM for a small sales team",
+  alternatives:
+    "e.g. Find a cheaper CRM than HubSpot that still handles email sequences",
 } as const satisfies Record<PostType, string>;
 
 export function goalLabel(type: PostType): string {
-  return `Goal of this ${type.charAt(0).toUpperCase() + type.slice(1)}`;
+  return `Goal of this ${postTypeLabel(type)}`;
 }
 
 export interface Post {
@@ -44,6 +64,14 @@ export interface Post {
   last_draft_update: string;
   is_starred: boolean;
   is_published: boolean;
+  /** Alternatives posts only: the tool they are alternatives to (also in tools). */
+  subject_tool_id?: string | null;
+}
+
+/** The tool an alternatives post is about, if it is one and the tool is listed. */
+export function postSubject(post: Pick<Post, "type" | "tools" | "subject_tool_id">): PostTool | undefined {
+  if (post.type !== "alternatives" || !post.subject_tool_id) return undefined;
+  return (post.tools ?? []).find((tool) => tool && tool.id === post.subject_tool_id);
 }
 
 export interface PaginatedPostsResponse {
@@ -58,6 +86,7 @@ export interface PostTypeCounts {
   all_count: number;
   playbook_count: number;
   comparison_count: number;
+  alternatives_count: number;
 }
 
 export interface BrowsePostsResponse extends PaginatedPostsResponse {
@@ -69,6 +98,8 @@ export async function listPublishedPosts(params: {
   q?: string;
   sort?: string;
   tool?: string;
+  /** Alternatives posts about this tool id. */
+  subject?: string;
   page?: number;
   limit?: number;
   /** Without the test accounts, for curated blocks. */
@@ -79,6 +110,7 @@ export async function listPublishedPosts(params: {
   if (params.q) search.set("q", params.q);
   if (params.sort) search.set("sort", params.sort);
   if (params.tool) search.set("tool", params.tool);
+  if (params.subject) search.set("subject", params.subject);
   if (params.showcase) search.set("showcase", "1");
   search.set("page", String(params.page ?? 1));
   search.set("limit", String(params.limit ?? 20));
@@ -353,6 +385,8 @@ export async function updatePostTools(
     tools: string[];
     ticket_ids: string[];
     suggested_tools: { name: string; description: string; website: string; categories: number[] }[];
+    /** Alternatives posts only: a new subject, which must be in tools. */
+    subject_tool_id?: string;
   }
 ): Promise<{ tools: PostTool[] }> {
   const response = await fetchApiAuthenticated(supabaseClient, apiPath`/post/${postId}/tools`, {

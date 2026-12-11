@@ -48,11 +48,23 @@ test.describe("Logged-out visitor", () => {
     await expect(loginButton(page)).toBeVisible();
   });
 
-  test("an invalid sign-in code lands on the auth error page", async ({ page }) => {
+  test("a code opened without its verifier cookie gets the other-browser message", async ({ page }) => {
+    // A fresh browser has no PKCE verifier: the same as opening the link in
+    // a different browser from the one that requested it.
     await page.goto("/auth/callback?code=not-a-real-code");
 
-    await expect(page).toHaveURL(/\/auth\/auth-code-error$/);
-    await expect(page.getByRole("heading", { name: "Authentication Error" })).toBeVisible();
+    await expect(page).toHaveURL(/\/auth\/auth-code-error\?reason=other-browser$/);
+    await expect(page.getByTestId("auth-error-other-browser")).toBeVisible();
+  });
+
+  test("an expired or used link gets the expired message", async ({ page }) => {
+    // What Supabase sends back for an expired, reused or scanner-opened link.
+    await page.goto(
+      "/auth/callback?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired",
+    );
+
+    await expect(page).toHaveURL(/\/auth\/auth-code-error\?reason=expired$/);
+    await expect(page.getByTestId("auth-error-expired")).toBeVisible();
   });
 });
 

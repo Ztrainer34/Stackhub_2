@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { CookieSettingsLink } from "@/components/analytics/cookie-banner";
+import { analyticsEnabled } from "@/lib/analytics";
 
 export function SiteFooter() {
   return (
@@ -18,6 +20,9 @@ export function SiteFooter() {
           <Link href="/cookies" className="hover:text-foreground transition-colors">
             Cookie Policy
           </Link>
+          {analyticsEnabled && (
+            <CookieSettingsLink className="hover:text-foreground transition-colors" />
+          )}
         </nav>
       </div>
     </footer>

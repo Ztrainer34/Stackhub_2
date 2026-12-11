@@ -20,6 +20,7 @@ import (
 	"stackhub.com/stackhub/internal/storage"
 	"stackhub.com/stackhub/internal/ticket"
 	"stackhub.com/stackhub/pkg/db"
+	"stackhub.com/stackhub/pkg/indexnow"
 	"stackhub.com/stackhub/pkg/mail"
 	shmiddleware "stackhub.com/stackhub/pkg/middleware"
 )
@@ -28,11 +29,12 @@ import (
 // hands each module only the parts it uses. Tests build one around a
 // rollback transaction (db is a pg.TxBeginner) and no mailer or bucket.
 type App struct {
-	bucket  *storage.Bucket
-	db      pg.TxBeginner
-	queries *db.Queries
-	mailer  *mail.Mailer
-	alerter *ticket.Alerter // nil when ADMIN_NOTIFY_EMAILS is unset, and in tests
+	bucket   *storage.Bucket
+	db       pg.TxBeginner
+	queries  *db.Queries
+	mailer   *mail.Mailer
+	alerter  *ticket.Alerter    // nil when ADMIN_NOTIFY_EMAILS is unset, and in tests
+	indexNow *indexnow.Notifier // nil when INDEXNOW_KEY is unset, and in tests
 
 	// isAdmin decides who may use /admin. Unset in production, where
 	// adminChecker falls back to the admins table; route and integration tests
@@ -145,6 +147,27 @@ func main() {
 		log.Printf("admin tool alerts on: %d recipient(s)", len(recipients))
 	}
 
+	// Optional: unset turns IndexNow pings off (local dev must leave it unset,
+	// or local posts would be announced as stackhub.me pages). The key must be
+	// the one in frontend/public/<key>.txt.
+	var indexNow *indexnow.Notifier
+	if key := os.Getenv("INDEXNOW_KEY"); key == "" {
+		log.Println("indexnow disabled: INDEXNOW_KEY is not set")
+	} else {
+		siteURL := os.Getenv("SITE_URL")
+		if siteURL == "" {
+			siteURL = "https://stackhub.me"
+		}
+		n, nerr := indexnow.New(indexnow.Config{Key: key, SiteURL: siteURL})
+		if nerr != nil {
+			log.Println("indexnow disabled:", nerr)
+		} else {
+			indexNow = n
+			go indexNow.Run(ctx)
+			log.Println("indexnow on for", siteURL)
+		}
+	}
+
 	supabaseProjectRef := getEnvOrPanic("SUPABASE_PROJECT_REF")
 
 	app := App{
@@ -155,8 +178,9 @@ func main() {
 			Name:       getEnvOrPanic("S3_BUCKET_NAME"),
 			ProjectRef: supabaseProjectRef,
 		},
-		mailer:  mailer,
-		alerter: alerter,
+		mailer:   mailer,
+		alerter:  alerter,
+		indexNow: indexNow,
 	}
 
 	err = http.ListenAndServe("localhost:8080", app.routes(tokenAuth))

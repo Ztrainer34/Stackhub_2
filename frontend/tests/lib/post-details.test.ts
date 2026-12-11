@@ -303,3 +303,51 @@ describe("buildToolsUpdate", () => {
     ]);
   });
 });
+
+describe("alternatives posts", () => {
+  it("needs the subject plus 2 alternatives", () => {
+    expect(minToolsFor("alternatives")).toBe(3);
+  });
+
+  it("explains the count in its own words", () => {
+    expect(toolCountHint("alternatives")).toBe(
+      "The tool it replaces and at least 2 alternatives, up to 10 in all"
+    );
+  });
+
+  it("refuses the subject and one alternative, naming what is missing", () => {
+    const problems = validatePostDetails({
+      type: "alternatives",
+      title: "Alternatives to X",
+      goal: "",
+      originalGoal: "",
+      toolCount: 2,
+    });
+    expect(problems).toEqual([
+      "An alternative needs the tool it replaces and at least 2 alternatives.",
+    ]);
+  });
+
+  it("accepts the subject and 2 alternatives", () => {
+    expect(
+      validatePostDetails({
+        type: "alternatives",
+        title: "Alternatives to X",
+        goal: "",
+        originalGoal: "",
+        toolCount: 3,
+      })
+    ).toEqual([]);
+  });
+
+  it("uses 'An' in the too-many-tools message", () => {
+    const [msg] = validatePostDetails({
+      type: "alternatives",
+      title: "Alternatives to X",
+      goal: "",
+      originalGoal: "",
+      toolCount: 11,
+    });
+    expect(msg).toBe("An alternative can have at most 10 tools.");
+  });
+});

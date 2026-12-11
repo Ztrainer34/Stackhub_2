@@ -21,6 +21,7 @@ export default function ProfileTabs({ username }: ProfileTabsProps) {
     { key: "stack", label: "Stack", href: `/${username}` },
     { key: "playbooks", label: "Playbooks", href: `/${username}?tab=playbooks` },
     { key: "comparisons", label: "Comparisons", href: `/${username}?tab=comparisons` },
+    { key: "alternatives", label: "Alternatives", href: `/${username}?tab=alternatives` },
     { key: "starred", label: "Starred", href: `/${username}?tab=starred` },
   ];
 
