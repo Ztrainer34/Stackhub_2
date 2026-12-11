@@ -55,6 +55,31 @@ func TestBodyLimits(t *testing.T) {
 	}
 }
 
+func TestIntParam(t *testing.T) {
+	cases := []struct {
+		name  string
+		query string
+		want  int
+	}{
+		{"missing", "", 7},
+		{"empty", "?n=", 7},
+		{"not a number", "?n=abc", 7},
+		{"below min", "?n=0", 7},
+		{"above max", "?n=11", 7},
+		{"at min", "?n=1", 1},
+		{"at max", "?n=10", 10},
+		{"in range", "?n=5", 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/"+tc.query, nil)
+			if got := IntParam(r, "n", 7, 1, 10); got != tc.want {
+				t.Errorf("IntParam = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestCachePublic pins the Cache-Control directives, because each one does a
 // different job and dropping any of them fails quietly rather than loudly:
 // without s-maxage a CDN falls back to max-age and caches for the wrong period,

@@ -157,8 +157,8 @@ func exploreParams(r *http.Request) (p db.ExploreStacksParams, page int, msg str
 		p.Sort = "match"
 	}
 
-	limit := intParam(r, "limit", defaultExploreLimit, 1, maxExploreLimit)
-	page = intParam(r, "page", 1, 1, 10000)
+	limit := httpx.IntParam(r, "limit", defaultExploreLimit, 1, maxExploreLimit)
+	page = httpx.IntParam(r, "page", 1, 1, 10000)
 	p.PageLimit = int32(limit)
 	p.PageOffset = int32((page - 1) * limit)
 	p.Excluded = curation.ExcludedUsernames()

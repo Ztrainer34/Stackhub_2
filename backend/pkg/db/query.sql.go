@@ -1010,6 +1010,266 @@ func (q *Queries) GetCategoryBySlug(ctx context.Context, slug string) (GetCatego
 	return i, err
 }
 
+const getCommunityPeople = `-- name: GetCommunityPeople :many
+WITH
+  viewer_tools AS (
+    SELECT si.tool_id
+    FROM stack_items si
+    JOIN tools t ON t.id = si.tool_id AND t.hidden_at IS NULL
+    WHERE si.profile_id = $3::uuid
+  ),
+  tool_pop AS (
+    SELECT si.tool_id, COUNT(*)::int AS n FROM stack_items si GROUP BY si.tool_id
+  ),
+  visible_items AS (
+    SELECT
+      si.profile_id,
+      t.id,
+      t.name,
+      COALESCE(t.logo_url, '') AS logo_url,
+      COALESCE(tp.n, 0) AS pop,
+      EXISTS (SELECT 1 FROM viewer_tools vt WHERE vt.tool_id = si.tool_id) AS common
+    FROM stack_items si
+    JOIN tools t ON t.id = si.tool_id AND t.hidden_at IS NULL
+    LEFT JOIN tool_pop tp ON tp.tool_id = si.tool_id
+  ),
+  stack_stats AS (
+    SELECT
+      vi.profile_id,
+      COUNT(*)::int AS tool_count,
+      COUNT(*) FILTER (WHERE vi.common)::int AS common_count
+    FROM visible_items vi
+    GROUP BY vi.profile_id
+  ),
+  published AS (
+    SELECT po.author_id, po.name, po.slug, COALESCE(po.last_publish, po.created_at) AS published_at
+    FROM posts po
+    WHERE po.is_published
+      AND NOT EXISTS (
+        SELECT 1 FROM tool_tickets tt
+        WHERE tt.post_id = po.id AND tt.status IN ('pending', 'rejected')
+      )
+  ),
+  post_stats AS (
+    SELECT pu.author_id, COUNT(*)::int AS post_count FROM published pu GROUP BY pu.author_id
+  ),
+  base AS (
+    SELECT
+      p.id,
+      p.username,
+      p.display_name,
+      p.avatar_url,
+      COALESCE(ss.tool_count, 0)::int AS tool_count,
+      COALESCE(ss.common_count, 0)::int AS common_count,
+      COALESCE(ps.post_count, 0)::int AS post_count,
+      COALESCE((
+        SELECT (1 - (me.embedding <=> p.embedding))::real
+        FROM profiles me
+        WHERE me.id = $3::uuid
+          AND me.embedding IS NOT NULL AND p.embedding IS NOT NULL
+      ), -2)::real AS similarity
+    FROM profiles p
+    LEFT JOIN stack_stats ss ON ss.profile_id = p.id
+    LEFT JOIN post_stats ps ON ps.author_id = p.id
+    WHERE p.id <> $3::uuid
+      AND NOT p.is_company
+      AND p.username <> ALL($4::text[])
+      AND NOT EXISTS (
+        SELECT 1 FROM user_follows uf
+        WHERE uf.follower_id = $3::uuid AND uf.followee_id = p.id
+      )
+      AND (COALESCE(ss.tool_count, 0) > 0 OR COALESCE(ps.post_count, 0) > 0)
+  )
+SELECT
+  b.id,
+  b.username,
+  b.display_name,
+  b.avatar_url,
+  b.tool_count,
+  b.common_count,
+  b.post_count,
+  COALESCE((
+    SELECT jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'logo_url', x.logo_url) ORDER BY x.pop DESC, x.name ASC)
+    FROM (
+      SELECT vi.id, vi.name, vi.logo_url, vi.pop FROM visible_items vi
+      WHERE vi.profile_id = b.id AND vi.common
+      ORDER BY vi.pop DESC, vi.name ASC
+      LIMIT 3
+    ) x
+  ), '[]'::jsonb)::jsonb AS common_tools,
+  COALESCE((
+    SELECT jsonb_agg(jsonb_build_object('id', y.id, 'name', y.name, 'logo_url', y.logo_url) ORDER BY y.pop DESC, y.name ASC)
+    FROM (
+      SELECT vi.id, vi.name, vi.logo_url, vi.pop FROM visible_items vi
+      WHERE vi.profile_id = b.id
+      ORDER BY vi.pop DESC, vi.name ASC
+      LIMIT 3
+    ) y
+  ), '[]'::jsonb)::jsonb AS top_tools,
+  COALESCE((
+    SELECT jsonb_build_object('name', pu.name, 'slug', pu.slug)
+    FROM published pu
+    WHERE pu.author_id = b.id
+    ORDER BY pu.published_at DESC
+    LIMIT 1
+  ), 'null'::jsonb)::jsonb AS latest_post,
+  COUNT(*) OVER () AS total_count
+FROM base b
+ORDER BY b.common_count DESC, b.post_count DESC, b.similarity DESC, b.username ASC
+LIMIT $2 OFFSET $1
+`
+
+type GetCommunityPeopleParams struct {
+	PageOffset int32     `json:"page_offset"`
+	PageLimit  int32     `json:"page_limit"`
+	ViewerID   uuid.UUID `json:"viewer_id"`
+	Excluded   []string  `json:"excluded"`
+}
+
+type GetCommunityPeopleRow struct {
+	ID          uuid.UUID       `json:"id"`
+	Username    string          `json:"username"`
+	DisplayName string          `json:"display_name"`
+	AvatarUrl   pgtype.Text     `json:"avatar_url"`
+	ToolCount   int32           `json:"tool_count"`
+	CommonCount int32           `json:"common_count"`
+	PostCount   int32           `json:"post_count"`
+	CommonTools json.RawMessage `json:"common_tools"`
+	TopTools    json.RawMessage `json:"top_tools"`
+	LatestPost  json.RawMessage `json:"latest_post"`
+	TotalCount  int64           `json:"total_count"`
+}
+
+// "People you may be interested in" on /community. People only (not company
+// pages, not test accounts, not the viewer, not people the viewer follows),
+// and only people with content: at least one visible tool in their active
+// stack or one published playbook. Hidden tools never count.
+// common_count: visible tools in both the viewer's active stack and theirs.
+// common_tools: up to 3 of those; top_tools: up to 3 of their visible tools
+// (shown when nothing is in common). Both most-stacked tools first.
+// latest_post: their newest published post {name, slug}, or null.
+// Order: tools in common, then playbooks, then profile similarity, then name.
+func (q *Queries) GetCommunityPeople(ctx context.Context, arg GetCommunityPeopleParams) ([]GetCommunityPeopleRow, error) {
+	rows, err := q.db.Query(ctx, getCommunityPeople,
+		arg.PageOffset,
+		arg.PageLimit,
+		arg.ViewerID,
+		arg.Excluded,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetCommunityPeopleRow
+	for rows.Next() {
+		var i GetCommunityPeopleRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.ToolCount,
+			&i.CommonCount,
+			&i.PostCount,
+			&i.CommonTools,
+			&i.TopTools,
+			&i.LatestPost,
+			&i.TotalCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getCommunityToolPages = `-- name: GetCommunityToolPages :many
+WITH
+  published AS (
+    SELECT po.author_id, COUNT(*)::int AS post_count
+    FROM posts po
+    WHERE po.is_published
+      AND NOT EXISTS (
+        SELECT 1 FROM tool_tickets tt
+        WHERE tt.post_id = po.id AND tt.status IN ('pending', 'rejected')
+      )
+    GROUP BY po.author_id
+  ),
+  stack_sizes AS (
+    SELECT si.profile_id, COUNT(*)::int AS tool_count
+    FROM stack_items si
+    JOIN tools t ON t.id = si.tool_id AND t.hidden_at IS NULL
+    GROUP BY si.profile_id
+  )
+SELECT
+  p.id,
+  p.username,
+  p.display_name,
+  p.avatar_url,
+  COALESCE(pu.post_count, 0)::int AS post_count,
+  EXISTS (
+    SELECT 1 FROM user_follows uf
+    WHERE uf.follower_id = $1::uuid AND uf.followee_id = p.id
+  ) AS is_following
+FROM profiles p
+LEFT JOIN published pu ON pu.author_id = p.id
+LEFT JOIN stack_sizes ss ON ss.profile_id = p.id
+WHERE p.is_company
+  AND p.id <> $1::uuid
+  AND p.username <> ALL($2::text[])
+  AND (COALESCE(pu.post_count, 0) > 0 OR COALESCE(ss.tool_count, 0) > 0)
+ORDER BY COALESCE(pu.post_count, 0) DESC, p.username ASC
+LIMIT $3
+`
+
+type GetCommunityToolPagesParams struct {
+	ViewerID  uuid.UUID `json:"viewer_id"`
+	Excluded  []string  `json:"excluded"`
+	PageLimit int32     `json:"page_limit"`
+}
+
+type GetCommunityToolPagesRow struct {
+	ID          uuid.UUID   `json:"id"`
+	Username    string      `json:"username"`
+	DisplayName string      `json:"display_name"`
+	AvatarUrl   pgtype.Text `json:"avatar_url"`
+	PostCount   int32       `json:"post_count"`
+	IsFollowing bool        `json:"is_following"`
+}
+
+// "Tool pages" on /community: company pages (profiles.is_company) with at
+// least one published playbook or one visible tool in their active stack.
+// Test accounts are left out. Most playbooks first.
+func (q *Queries) GetCommunityToolPages(ctx context.Context, arg GetCommunityToolPagesParams) ([]GetCommunityToolPagesRow, error) {
+	rows, err := q.db.Query(ctx, getCommunityToolPages, arg.ViewerID, arg.Excluded, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetCommunityToolPagesRow
+	for rows.Next() {
+		var i GetCommunityToolPagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.PostCount,
+			&i.IsFollowing,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getEmailHashByUsername = `-- name: GetEmailHashByUsername :one
 SELECT email_hash FROM profiles WHERE username = $1
 `

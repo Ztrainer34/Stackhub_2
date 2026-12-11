@@ -107,6 +107,8 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		r.Put("/me", userAPI.UpdateProfile)
 
 		r.Get("/top-recommended-users", userAPI.GetTopRecommendedUsers)
+		r.Get("/community/people", userAPI.GetCommunityPeople)
+		r.Get("/community/tool-pages", userAPI.GetCommunityToolPages)
 
 		// Profile/Onboarding routes
 		r.Post("/profile/onboard", onboardingAPI.CompleteOnboarding)

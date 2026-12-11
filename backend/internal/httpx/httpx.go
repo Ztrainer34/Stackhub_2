@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"stackhub.com/stackhub/internal/apperr"
@@ -30,6 +31,20 @@ func UserIDIfPresent(r *http.Request) uuid.UUID {
 		}
 	}
 	return uuid.Nil
+}
+
+// IntParam reads a query parameter as an int in [min, max]; a missing, invalid
+// or out-of-range value gives fallback.
+func IntParam(r *http.Request, name string, fallback, min, max int) int {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < min || n > max {
+		return fallback
+	}
+	return n
 }
 
 // WriteError answers with a service's error. Anything that is not an
