@@ -4,6 +4,8 @@ import { Tool, getTool, toolHref } from "@/lib/tool";
 import { DEFAULT_OG_IMAGE } from "@/lib/og";
 import { NOINDEX, toolDescription, toolTitle } from "@/lib/seo";
 import { createClient } from "@/utils/supabase/server";
+import { JsonLd } from "@/components/json-ld";
+import { toolJsonLd } from "@/lib/json-ld";
 import { HydrationBoundary, QueryClient, dehydrate } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
 import { NOT_FOUND_METADATA } from "@/lib/not-found-metadata";
@@ -73,6 +75,8 @@ export default async function ToolPage({
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
+      {/* A hidden tool leaves search engines: no structured data either. */}
+      {!tool.is_hidden && <JsonLd data={toolJsonLd(tool, toolDescription(tool))} />}
       <div className="min-h-screen bg-background">
         <div className="container mx-auto px-4 py-8 max-w-6xl">
           {/* Header Section */}

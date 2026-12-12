@@ -22,6 +22,8 @@ import { Clock } from "lucide-react";
 import { formatUpdatedDate } from "@/lib/format-updated-date";
 import type { Metadata } from "next";
 import { fitDescription, postFallbackDescription, profileName } from "@/lib/seo";
+import { JsonLd } from "@/components/json-ld";
+import { postJsonLd } from "@/lib/json-ld";
 
 export async function generateMetadata({
   params,
@@ -126,8 +128,16 @@ export default async function PlaybookPage({
 
   const updatedDate = formatUpdatedDate(post.updated_at);
 
+  // Only a published post is public: a draft the owner is viewing is not marked up.
+  const description = post.description
+    ? fitDescription(post.description)
+    : postFallbackDescription(post, profileName(author));
+
   return (
     <div>
+      {post.is_published && (
+        <JsonLd data={postJsonLd(post, author, description, `/${username}/${playbook_slug}`)} />
+      )}
       <div className="flex w-full justify-center">
         <div className="max-w-screen-md w-full p-6 flex flex-col gap-5">
           <div className="flex items-center gap-3">

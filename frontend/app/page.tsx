@@ -5,6 +5,8 @@ import HomepageContent from "@/components/homepage-content";
 import { LandingPage } from "@/components/home/landing-page";
 import { createClient } from "@/utils/supabase/server";
 import { HOME_TITLE, SITE_DESCRIPTION } from "@/lib/seo";
+import { JsonLd } from "@/components/json-ld";
+import { homeJsonLd } from "@/lib/json-ld";
 
 export const metadata: Metadata = {
   title: HOME_TITLE,
@@ -16,7 +18,12 @@ export default async function HomePage() {
   const authState = await getServerAuthState();
 
   if (authState.status !== 'authenticated') {
-    return <LandingPage />;
+    return (
+      <>
+        <JsonLd data={homeJsonLd()} />
+        <LandingPage />
+      </>
+    );
   }
 
   // Pre-fetch data for authenticated users. Six of each — the dashboard shows

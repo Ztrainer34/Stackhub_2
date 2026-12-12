@@ -3,6 +3,7 @@ import { SITE_URL } from "@/lib/rankings/config";
 import { showStackBanner, stackBannerHref } from "@/lib/rankings/ranking";
 import type { RankingParams, RankingResult, TopToolsGroup, Viewer } from "@/lib/rankings/types";
 import { toolHref } from "@/lib/tool";
+import { jsonLdString } from "@/lib/json-ld";
 import { RankingPagination } from "./ranking-pagination";
 import { RankingTable } from "./ranking-table";
 import { TopToolsGrid } from "./top-tools-grid";
@@ -25,14 +26,6 @@ type Props = {
 
 function formatDate(d: Date) {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-}
-
-/**
- * Tool names are written by users: a "</script>" in one must not end the
- * script tag, so "<" is escaped inside the JSON.
- */
-function jsonLdString(data: unknown): string {
-  return JSON.stringify(data).replace(/</g, "\\u003c");
 }
 
 /**

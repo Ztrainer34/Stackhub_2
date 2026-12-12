@@ -1,10 +1,24 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+/**
+ * Supabase keeps the session in cookies named "sb-<project>-auth-token", split
+ * into ".0", ".1"... when long. No such cookie means nobody is signed in.
+ */
+export function hasSessionCookie(cookies: { name: string }[]): boolean {
+  return cookies.some((c) => c.name.startsWith("sb-"));
+}
+
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
   });
+
+  // A visitor with no session cookie (every crawler, most first visits) has
+  // nothing to refresh: skip the round trip to Supabase Auth on their request.
+  if (!hasSessionCookie(request.cookies.getAll())) {
+    return supabaseResponse;
+  }
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
