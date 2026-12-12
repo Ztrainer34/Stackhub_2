@@ -252,6 +252,7 @@ func (app *App) routes(tokenAuth *jwtauth.JWTAuth) http.Handler {
 		// Public browse listing for /playbooks
 		r.Get("/posts", postAPI.ListPublishedPosts)
 		r.Get("/posts/tool-facets", toolAPI.GetPublishedPostToolFacets)
+		r.Get("/posts/category-facets", toolAPI.GetPublishedPostCategoryFacets)
 		r.Get("/posts/trending", postAPI.GetTrendingPosts)
 
 		// Rankings and the logged-out homepage. The counts leave out test accounts

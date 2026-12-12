@@ -48,6 +48,15 @@ export function goalLabel(type: PostType): string {
   return `Goal of this ${postTypeLabel(type)}`;
 }
 
+export interface PostCategory {
+  id: number;
+  name: string;
+  slug: string;
+  /** Empty for a category that has no parent. */
+  parent_name: string;
+  parent_slug: string;
+}
+
 export interface Post {
   id: string;
   type: PostType;
@@ -57,7 +66,8 @@ export interface Post {
   author_username: string;
   description: string;
   tools: PostTool[];
-  categories?: { id: number; name: string }[];
+  /** Worked out from the post's tools, main one first (at most 3). */
+  categories?: PostCategory[];
   created_at: string;
   updated_at: string;
   last_publish: string;
@@ -98,6 +108,8 @@ export async function listPublishedPosts(params: {
   q?: string;
   sort?: string;
   tool?: string;
+  /** A category slug; a parent's slug includes its subcategories. */
+  category?: string;
   /** Alternatives posts about this tool id. */
   subject?: string;
   page?: number;
@@ -110,6 +122,7 @@ export async function listPublishedPosts(params: {
   if (params.q) search.set("q", params.q);
   if (params.sort) search.set("sort", params.sort);
   if (params.tool) search.set("tool", params.tool);
+  if (params.category) search.set("category", params.category);
   if (params.subject) search.set("subject", params.subject);
   if (params.showcase) search.set("showcase", "1");
   search.set("page", String(params.page ?? 1));
@@ -135,6 +148,22 @@ export async function getPostToolFacets(limit: number = 20): Promise<ToolFacet[]
   if (!resp.ok) throw new Error("Failed to get tool facets");
 
   return (await resp.json()) as ToolFacet[];
+}
+
+/** A parent category with how many published posts fall under it. */
+export interface CategoryFacet {
+  id: number;
+  name: string;
+  slug: string;
+  post_count: number;
+}
+
+export async function getPostCategoryFacets(limit: number = 20): Promise<CategoryFacet[]> {
+  const resp = await fetchApi(`/posts/category-facets?limit=${limit}`);
+
+  if (!resp.ok) throw new Error("Failed to get category facets");
+
+  return (await resp.json()) as CategoryFacet[];
 }
 
 export interface PostComment {

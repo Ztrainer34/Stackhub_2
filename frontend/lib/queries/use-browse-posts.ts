@@ -1,11 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { listPublishedPosts, getPostToolFacets } from "../post";
+import {
+  listPublishedPosts,
+  getPostToolFacets,
+  getPostCategoryFacets,
+} from "../post";
 
 export function useBrowsePosts(params: {
   type: string;
   q: string;
   sort: string;
   tool: string;
+  /** A category slug; empty = every category. */
+  category?: string;
   page: number;
   limit?: number;
   /** Without the test accounts, for curated blocks. */
@@ -18,6 +24,7 @@ export function useBrowsePosts(params: {
       params.q,
       params.sort,
       params.tool,
+      params.category ?? "",
       params.page,
       params.limit ?? 20,
       params.showcase ?? false,
@@ -31,6 +38,14 @@ export function usePostToolFacets(limit: number = 20) {
   return useQuery({
     queryKey: ["post-tool-facets", limit],
     queryFn: () => getPostToolFacets(limit),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function usePostCategoryFacets(limit: number = 30) {
+  return useQuery({
+    queryKey: ["post-category-facets", limit],
+    queryFn: () => getPostCategoryFacets(limit),
     staleTime: 5 * 60_000,
   });
 }

@@ -17,6 +17,31 @@ import (
 	"stackhub.com/stackhub/pkg/db"
 )
 
+// GetPublishedPostCategoryFacets returns the parent categories of published
+// posts with per-category post counts: the "Category" facet on /playbooks.
+func (h *Handler) GetPublishedPostCategoryFacets(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 100 {
+			limit = l
+		}
+	}
+
+	facets, err := h.Queries.GetPublishedPostCategoryFacets(r.Context(), int32(limit))
+	if err != nil {
+		log.Println(err)
+		http.Error(w, "Failed to get category facets", http.StatusInternalServerError)
+		return
+	}
+
+	if facets == nil {
+		facets = []db.GetPublishedPostCategoryFacetsRow{}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(facets)
+}
+
 // getPublishedPostToolFacets returns the tools used across published posts with
 // per-tool post counts — the "Tools" facet on the /playbooks browse page.
 func (h *Handler) GetPublishedPostToolFacets(w http.ResponseWriter, r *http.Request) {

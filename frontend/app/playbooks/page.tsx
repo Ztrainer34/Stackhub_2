@@ -16,13 +16,15 @@ import { Pagination } from "@/components/pagination";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import Link from "next/link";
-import { Search, BookOpen, Filter, Wrench, X } from "lucide-react";
+import { Search, BookOpen, Filter, Wrench, Tag, X } from "lucide-react";
 import {
   useBrowsePosts,
   usePostToolFacets,
+  usePostCategoryFacets,
 } from "@/lib/queries/use-browse-posts";
 import PostCard from "@/components/post-card";
 import { ToolLogo } from "@/components/tool-logo";
+import { FacetList } from "@/components/facet-list";
 import { cn } from "@/lib/utils";
 
 const SORT_OPTIONS = [
@@ -57,10 +59,10 @@ export default function PlaybooksPage() {
   const router = useRouter();
 
   const [searchQuery, setSearchQuery] = useState(searchParams.get("q") || "");
-  const [toolSearch, setToolSearch] = useState("");
   const currentType = searchParams.get("type") || "all";
   const currentSort = searchParams.get("sort") || "updated";
   const currentTool = searchParams.get("tool") || "";
+  const currentCategory = searchParams.get("category") || "";
   const currentPage = parseInt(searchParams.get("page") || "1");
   const currentSearch = searchParams.get("q") || "";
 
@@ -69,9 +71,11 @@ export default function PlaybooksPage() {
     q: currentSearch,
     sort: currentSort,
     tool: currentTool,
+    category: currentCategory,
     page: currentPage,
   });
   const { data: toolFacets } = usePostToolFacets(30);
+  const { data: categoryFacets } = usePostCategoryFacets(30);
 
   const playbooks = data?.posts ?? [];
   const totalCount = data?.total_count ?? 0;
@@ -84,10 +88,19 @@ export default function PlaybooksPage() {
     { key: "alternatives", label: "Alternatives", count: data?.counts.alternatives_count ?? 0 },
   ];
 
-  const filteredTools = (toolFacets ?? []).filter((t) =>
-    t.name.toLowerCase().includes(toolSearch.toLowerCase())
-  );
-  const activeTool = (toolFacets ?? []).find((t) => t.id === currentTool);
+  const toolItems = (toolFacets ?? []).map((t) => ({
+    id: t.id,
+    label: t.name,
+    count: t.post_count,
+    logoUrl: t.logo_url,
+  }));
+  const categoryItems = (categoryFacets ?? []).map((c) => ({
+    id: c.slug,
+    label: c.name,
+    count: c.post_count,
+  }));
+  const activeTool = toolItems.find((t) => t.id === currentTool);
+  const activeCategory = categoryItems.find((c) => c.id === currentCategory);
 
   const updateUrl = (params: Record<string, string>) => {
     const newParams = new URLSearchParams(searchParams.toString());
@@ -99,7 +112,13 @@ export default function PlaybooksPage() {
       }
     });
     // Reset page when changing any filter.
-    if ("type" in params || "sort" in params || "q" in params || "tool" in params) {
+    if (
+      "type" in params ||
+      "sort" in params ||
+      "q" in params ||
+      "tool" in params ||
+      "category" in params
+    ) {
       newParams.delete("page");
     }
     router.push(`?${newParams.toString()}`);
@@ -130,7 +149,8 @@ export default function PlaybooksPage() {
       <div className="flex flex-col md:flex-row gap-6">
         {/* Left sidebar — Filter by */}
         <aside className="w-full md:w-64 md:flex-shrink-0">
-          <div className="md:sticky md:top-20 space-y-6">
+          {/* Scrolls on its own when both lists are open and taller than the screen. */}
+          <div className="md:sticky md:top-20 md:max-h-[calc(100vh-6rem)] md:overflow-y-auto space-y-6">
             {/* Content type */}
             <div>
               <h3 className="text-sm font-semibold mb-2 flex items-center gap-2">
@@ -163,62 +183,37 @@ export default function PlaybooksPage() {
               </div>
             </div>
 
+            {/* Category */}
+            <div>
+              <h3 className="text-sm font-semibold mb-2 flex items-center gap-2">
+                <Tag className="w-4 h-4" />
+                Category
+              </h3>
+              <FacetList
+                items={categoryItems}
+                selectedId={currentCategory}
+                onSelect={(slug) => updateUrl({ category: slug })}
+                searchPlaceholder="Filter categories..."
+                emptyText="No categories yet"
+              />
+            </div>
+
             {/* Tools */}
             <div>
               <h3 className="text-sm font-semibold mb-2 flex items-center gap-2">
                 <Wrench className="w-4 h-4" />
                 Tools
               </h3>
-              <div className="border rounded-lg overflow-hidden">
-                <div className="p-2 border-b">
-                  <div className="relative">
-                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-                    <Input
-                      placeholder="Filter tools..."
-                      value={toolSearch}
-                      onChange={(e) => setToolSearch(e.target.value)}
-                      className="pl-7 h-8 text-sm"
-                    />
-                  </div>
-                </div>
-                <div className="max-h-[320px] overflow-y-auto divide-y">
-                  {filteredTools.length === 0 ? (
-                    <p className="px-3 py-3 text-xs text-muted-foreground">
-                      No tools found
-                    </p>
-                  ) : (
-                    filteredTools.map((tool) => {
-                      const active = currentTool === tool.id;
-                      return (
-                        <button
-                          key={tool.id}
-                          onClick={() =>
-                            updateUrl({ tool: active ? "" : tool.id })
-                          }
-                          className={cn(
-                            "w-full flex items-center gap-2 px-3 py-2 text-sm transition-colors",
-                            active
-                              ? "bg-muted font-medium text-foreground"
-                              : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                          )}
-                        >
-                          <ToolLogo
-                            name={tool.name}
-                            logoUrl={tool.logo_url}
-                            size="sm"
-                          />
-                          <span className="flex-1 text-left truncate">
-                            {tool.name}
-                          </span>
-                          <Badge variant="secondary" className="text-xs">
-                            {tool.post_count}
-                          </Badge>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              <FacetList
+                items={toolItems}
+                selectedId={currentTool}
+                onSelect={(id) => updateUrl({ tool: id })}
+                searchPlaceholder="Filter tools..."
+                emptyText="No tools found"
+                renderLeading={(tool) => (
+                  <ToolLogo name={tool.label} logoUrl={tool.logoUrl} size="sm" />
+                )}
+              />
             </div>
           </div>
         </aside>
@@ -255,18 +250,28 @@ export default function PlaybooksPage() {
             </Select>
           </div>
 
-          {/* Result count + active tool chip */}
+          {/* Result count + active filter chips */}
           <div className="flex items-center gap-2 flex-wrap mb-4">
             <span className="text-sm text-muted-foreground">
               {totalCount.toLocaleString()} results
             </span>
+            {activeCategory && (
+              <Badge
+                variant="outline"
+                className="gap-1 cursor-pointer"
+                onClick={() => updateUrl({ category: "" })}
+              >
+                Category: {activeCategory.label}
+                <X className="w-3 h-3" />
+              </Badge>
+            )}
             {activeTool && (
               <Badge
                 variant="outline"
                 className="gap-1 cursor-pointer"
                 onClick={() => updateUrl({ tool: "" })}
               >
-                Tool: {activeTool.name}
+                Tool: {activeTool.label}
                 <X className="w-3 h-3" />
               </Badge>
             )}

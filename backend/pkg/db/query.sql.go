@@ -1819,6 +1819,63 @@ func (q *Queries) GetProfileWithUsernameAuthenticated(ctx context.Context, arg G
 	return i, err
 }
 
+const getPublishedPostCategoryFacets = `-- name: GetPublishedPostCategoryFacets :many
+SELECT
+  f.id,
+  f.name,
+  f.slug,
+  COUNT(DISTINCT pec.post_id)::int AS post_count
+FROM post_effective_categories pec
+JOIN categories c ON c.id = pec.category_id
+JOIN categories f ON f.id = COALESCE(c.parent_id, c.id)
+JOIN posts p ON p.id = pec.post_id
+WHERE p.is_published
+  AND f.retired_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM tool_tickets tt
+    WHERE tt.post_id = p.id AND tt.status IN ('pending', 'rejected')
+  )
+GROUP BY f.id, f.name, f.slug
+ORDER BY post_count DESC, f.name ASC
+LIMIT $1
+`
+
+type GetPublishedPostCategoryFacetsRow struct {
+	ID        int32  `json:"id"`
+	Name      string `json:"name"`
+	Slug      string `json:"slug"`
+	PostCount int32  `json:"post_count"`
+}
+
+// Parent categories with how many published posts fall under them (a post
+// counts once per parent, however many of its subcategories belong to it): the
+// "Category" facet on /playbooks. Same visibility rule as the list there, which
+// shows everyone, so the counts match it.
+func (q *Queries) GetPublishedPostCategoryFacets(ctx context.Context, limit int32) ([]GetPublishedPostCategoryFacetsRow, error) {
+	rows, err := q.db.Query(ctx, getPublishedPostCategoryFacets, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetPublishedPostCategoryFacetsRow
+	for rows.Next() {
+		var i GetPublishedPostCategoryFacetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.PostCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getPublishedPostToolFacets = `-- name: GetPublishedPostToolFacets :many
 SELECT
   t.id,
@@ -1895,12 +1952,25 @@ WHERE p.is_published
       WHERE pt.post_id = p.id AND pt.tool_id = $3::uuid
     )
   )
+  -- Same category filter as ListPublishedPosts.
+  AND (
+    $4::boolean = false
+    OR EXISTS (
+      SELECT 1 FROM post_effective_categories pec
+      JOIN categories pc_c ON pc_c.id = pec.category_id
+      LEFT JOIN categories pc_p ON pc_p.id = pc_c.parent_id
+      WHERE pec.post_id = p.id
+        AND (pc_c.slug = $5::text OR pc_p.slug = $5::text)
+    )
+  )
 `
 
 type GetPublishedPostTypeCountsParams struct {
-	Excluded      []string  `json:"excluded"`
-	UseToolFilter bool      `json:"use_tool_filter"`
-	ToolFilter    uuid.UUID `json:"tool_filter"`
+	Excluded          []string  `json:"excluded"`
+	UseToolFilter     bool      `json:"use_tool_filter"`
+	ToolFilter        uuid.UUID `json:"tool_filter"`
+	UseCategoryFilter bool      `json:"use_category_filter"`
+	CategoryFilter    string    `json:"category_filter"`
 }
 
 type GetPublishedPostTypeCountsRow struct {
@@ -1914,7 +1984,13 @@ type GetPublishedPostTypeCountsRow struct {
 // the type was folded into 'playbook', so a combo column would now always
 // read zero.
 func (q *Queries) GetPublishedPostTypeCounts(ctx context.Context, arg GetPublishedPostTypeCountsParams) (GetPublishedPostTypeCountsRow, error) {
-	row := q.db.QueryRow(ctx, getPublishedPostTypeCounts, arg.Excluded, arg.UseToolFilter, arg.ToolFilter)
+	row := q.db.QueryRow(ctx, getPublishedPostTypeCounts,
+		arg.Excluded,
+		arg.UseToolFilter,
+		arg.ToolFilter,
+		arg.UseCategoryFilter,
+		arg.CategoryFilter,
+	)
 	var i GetPublishedPostTypeCountsRow
 	err := row.Scan(
 		&i.AllCount,
@@ -4046,6 +4122,62 @@ func (q *Queries) ListOwnedTools(ctx context.Context, profileID uuid.UUID) ([]Li
 	return items, nil
 }
 
+const listPostCategories = `-- name: ListPostCategories :many
+SELECT
+  pec.post_id,
+  c.id,
+  c.name,
+  c.slug,
+  COALESCE(par.name, '') AS parent_name,
+  COALESCE(par.slug, '') AS parent_slug,
+  pec.position
+FROM post_effective_categories pec
+JOIN categories c ON c.id = pec.category_id
+LEFT JOIN categories par ON par.id = c.parent_id
+WHERE pec.post_id = ANY($1::uuid[])
+ORDER BY pec.post_id, pec.position
+`
+
+type ListPostCategoriesRow struct {
+	PostID     uuid.UUID `json:"post_id"`
+	ID         int32     `json:"id"`
+	Name       string    `json:"name"`
+	Slug       string    `json:"slug"`
+	ParentName string    `json:"parent_name"`
+	ParentSlug string    `json:"parent_slug"`
+	Position   int32     `json:"position"`
+}
+
+// The categories of these posts, in order (position 0 = the main one). Merged
+// into the list and single-post responses by the handlers.
+func (q *Queries) ListPostCategories(ctx context.Context, postIds []uuid.UUID) ([]ListPostCategoriesRow, error) {
+	rows, err := q.db.Query(ctx, listPostCategories, postIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPostCategoriesRow
+	for rows.Next() {
+		var i ListPostCategoriesRow
+		if err := rows.Scan(
+			&i.PostID,
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.ParentName,
+			&i.ParentSlug,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPostComments = `-- name: ListPostComments :many
 SELECT c.id, c.commenter_id, c.content, c.created_at FROM post_comments c
 JOIN posts p ON c.post_id = p.id
@@ -4180,34 +4312,48 @@ WHERE pwt.is_published
       WHERE pt.post_id = pwt.id AND pt.tool_id = $7
     )
   )
+  -- A category slug. A parent's slug includes its subcategories' posts, as on
+  -- the category pages (GetToolsByCategory).
+  AND (
+    $8::boolean = false
+    OR EXISTS (
+      SELECT 1 FROM post_effective_categories pec
+      JOIN categories pc_c ON pc_c.id = pec.category_id
+      LEFT JOIN categories pc_p ON pc_p.id = pc_c.parent_id
+      WHERE pec.post_id = pwt.id
+        AND (pc_c.slug = $9::text OR pc_p.slug = $9::text)
+    )
+  )
   -- Alternatives posts about one tool (the "Alternatives to X" page).
-  AND ($8::uuid IS NULL OR pwt.subject_tool_id = $8::uuid)
+  AND ($10::uuid IS NULL OR pwt.subject_tool_id = $10::uuid)
   AND NOT EXISTS (
     SELECT 1 FROM tool_tickets tt
     WHERE tt.post_id = pwt.id AND tt.status IN ('pending', 'rejected')
   )
   -- Empty unless the caller asks for the showcase (no test accounts).
-  AND pwt.author_username <> ALL($9::text[])
+  AND pwt.author_username <> ALL($11::text[])
 ORDER BY
-  CASE WHEN $10::text = 'name' THEN pwt.name END ASC,
-  CASE WHEN $10::text = 'created' THEN pwt.created_at END DESC,
-  CASE WHEN $10::text = 'stars'
+  CASE WHEN $12::text = 'name' THEN pwt.name END ASC,
+  CASE WHEN $12::text = 'created' THEN pwt.created_at END DESC,
+  CASE WHEN $12::text = 'stars'
     THEN (SELECT COUNT(*) FROM post_stars ps WHERE ps.post_id = pwt.id) END DESC,
   pwt.updated_at DESC
 LIMIT $1 OFFSET $2
 `
 
 type ListPublishedPostsParams struct {
-	Limit         int32       `json:"limit"`
-	Offset        int32       `json:"offset"`
-	UseTypeFilter bool        `json:"use_type_filter"`
-	TypeFilter    string      `json:"type_filter"`
-	Search        string      `json:"search"`
-	UseToolFilter bool        `json:"use_tool_filter"`
-	ToolFilter    uuid.UUID   `json:"tool_filter"`
-	SubjectFilter pgtype.UUID `json:"subject_filter"`
-	Excluded      []string    `json:"excluded"`
-	Sort          string      `json:"sort"`
+	Limit             int32       `json:"limit"`
+	Offset            int32       `json:"offset"`
+	UseTypeFilter     bool        `json:"use_type_filter"`
+	TypeFilter        string      `json:"type_filter"`
+	Search            string      `json:"search"`
+	UseToolFilter     bool        `json:"use_tool_filter"`
+	ToolFilter        uuid.UUID   `json:"tool_filter"`
+	UseCategoryFilter bool        `json:"use_category_filter"`
+	CategoryFilter    string      `json:"category_filter"`
+	SubjectFilter     pgtype.UUID `json:"subject_filter"`
+	Excluded          []string    `json:"excluded"`
+	Sort              string      `json:"sort"`
 }
 
 type ListPublishedPostsRow struct {
@@ -4240,6 +4386,8 @@ func (q *Queries) ListPublishedPosts(ctx context.Context, arg ListPublishedPosts
 		arg.Search,
 		arg.UseToolFilter,
 		arg.ToolFilter,
+		arg.UseCategoryFilter,
+		arg.CategoryFilter,
 		arg.SubjectFilter,
 		arg.Excluded,
 		arg.Sort,

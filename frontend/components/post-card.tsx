@@ -356,6 +356,19 @@ export default function PostCard({
         <CardDescription className="text-sm line-clamp-2 mt-1">
           {post.description}
         </CardDescription>
+        {post.categories && post.categories.length > 0 && (
+          <div className="flex flex-wrap gap-1 mt-2">
+            {post.categories.map((category) => (
+              <Badge
+                key={category.id}
+                variant="secondary"
+                className="text-xs font-normal"
+              >
+                {category.name}
+              </Badge>
+            ))}
+          </div>
+        )}
       </CardHeader>
 
       {/* mt-auto pins the author row to the bottom when a parent stretches

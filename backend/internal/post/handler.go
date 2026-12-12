@@ -320,6 +320,12 @@ func (h *Handler) ListPublishedPosts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A category slug; a parent's slug includes its subcategories.
+	if categoryStr := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("category"))); categoryStr != "" {
+		params.UseCategoryFilter = true
+		params.CategoryFilter = categoryStr
+	}
+
 	// Alternatives posts whose subject is this tool ("Alternatives to X").
 	// The chip counts are not narrowed by it: they follow the tool filter.
 	if subjectStr := r.URL.Query().Get("subject"); subjectStr != "" {
@@ -340,14 +346,38 @@ func (h *Handler) ListPublishedPosts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	counts, err := h.Queries.GetPublishedPostTypeCounts(r.Context(), db.GetPublishedPostTypeCountsParams{
-		UseToolFilter: params.UseToolFilter,
-		ToolFilter:    params.ToolFilter,
-		Excluded:      params.Excluded,
+		UseToolFilter:     params.UseToolFilter,
+		ToolFilter:        params.ToolFilter,
+		UseCategoryFilter: params.UseCategoryFilter,
+		CategoryFilter:    params.CategoryFilter,
+		Excluded:          params.Excluded,
 	})
 	if err != nil {
 		log.Println(err)
 		http.Error(w, "Failed to get post counts", http.StatusInternalServerError)
 		return
+	}
+
+	// Each post's categories, added to its JSON.
+	postIDs := make([]uuid.UUID, 0, len(res))
+	for _, row := range res {
+		postIDs = append(postIDs, row.ID)
+	}
+	categories, err := h.categoriesByPost(r.Context(), postIDs)
+	if err != nil {
+		log.Println(err)
+		http.Error(w, "Failed to list posts", http.StatusInternalServerError)
+		return
+	}
+	posts := make([]json.RawMessage, 0, len(res))
+	for _, row := range res {
+		encoded, err := withCategories(row, categories[row.ID])
+		if err != nil {
+			log.Println(err)
+			http.Error(w, "Failed to list posts", http.StatusInternalServerError)
+			return
+		}
+		posts = append(posts, encoded)
 	}
 
 	totalCount := int32(0)
@@ -358,14 +388,14 @@ func (h *Handler) ListPublishedPosts(w http.ResponseWriter, r *http.Request) {
 	totalPages := (totalCount + int32(limit) - 1) / int32(limit)
 
 	response := struct {
-		Posts      []db.ListPublishedPostsRow       `json:"posts"`
+		Posts      []json.RawMessage                `json:"posts"`
 		Page       int                              `json:"page"`
 		Limit      int                              `json:"limit"`
 		TotalCount int32                            `json:"total_count"`
 		TotalPages int32                            `json:"total_pages"`
 		Counts     db.GetPublishedPostTypeCountsRow `json:"counts"`
 	}{
-		Posts:      res,
+		Posts:      posts,
 		Page:       page,
 		Limit:      limit,
 		TotalCount: totalCount,
@@ -405,7 +435,7 @@ func (h *Handler) GetUserPost(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		// Direct hit - no redirect needed
 		response := map[string]interface{}{
-			"post":       post,
+			"post":       h.postJSON(r.Context(), post, post.ID),
 			"redirected": false,
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -428,7 +458,7 @@ func (h *Handler) GetUserPost(w http.ResponseWriter, r *http.Request) {
 	if redirectErr == nil {
 		// Found via old slug - indicate redirect needed
 		response := map[string]interface{}{
-			"post":           redirectPost,
+			"post":           h.postJSON(r.Context(), redirectPost, redirectPost.ID),
 			"redirected":     true,
 			"canonical_slug": redirectPost.Slug,
 		}

@@ -603,6 +603,18 @@ WHERE pwt.is_published
       WHERE pt.post_id = pwt.id AND pt.tool_id = sqlc.arg(tool_filter)
     )
   )
+  -- A category slug. A parent's slug includes its subcategories' posts, as on
+  -- the category pages (GetToolsByCategory).
+  AND (
+    sqlc.arg(use_category_filter)::boolean = false
+    OR EXISTS (
+      SELECT 1 FROM post_effective_categories pec
+      JOIN categories pc_c ON pc_c.id = pec.category_id
+      LEFT JOIN categories pc_p ON pc_p.id = pc_c.parent_id
+      WHERE pec.post_id = pwt.id
+        AND (pc_c.slug = sqlc.arg(category_filter)::text OR pc_p.slug = sqlc.arg(category_filter)::text)
+    )
+  )
   -- Alternatives posts about one tool (the "Alternatives to X" page).
   AND (sqlc.narg(subject_filter)::uuid IS NULL OR pwt.subject_tool_id = sqlc.narg(subject_filter)::uuid)
   AND NOT EXISTS (
@@ -638,6 +650,47 @@ WHERE p.is_published
 GROUP BY t.id, t.name, t.logo_url
 ORDER BY post_count DESC, t.name ASC
 LIMIT $1;
+
+-- name: GetPublishedPostCategoryFacets :many
+-- Parent categories with how many published posts fall under them (a post
+-- counts once per parent, however many of its subcategories belong to it): the
+-- "Category" facet on /playbooks. Same visibility rule as the list there, which
+-- shows everyone, so the counts match it.
+SELECT
+  f.id,
+  f.name,
+  f.slug,
+  COUNT(DISTINCT pec.post_id)::int AS post_count
+FROM post_effective_categories pec
+JOIN categories c ON c.id = pec.category_id
+JOIN categories f ON f.id = COALESCE(c.parent_id, c.id)
+JOIN posts p ON p.id = pec.post_id
+WHERE p.is_published
+  AND f.retired_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM tool_tickets tt
+    WHERE tt.post_id = p.id AND tt.status IN ('pending', 'rejected')
+  )
+GROUP BY f.id, f.name, f.slug
+ORDER BY post_count DESC, f.name ASC
+LIMIT $1;
+
+-- name: ListPostCategories :many
+-- The categories of these posts, in order (position 0 = the main one). Merged
+-- into the list and single-post responses by the handlers.
+SELECT
+  pec.post_id,
+  c.id,
+  c.name,
+  c.slug,
+  COALESCE(par.name, '') AS parent_name,
+  COALESCE(par.slug, '') AS parent_slug,
+  pec.position
+FROM post_effective_categories pec
+JOIN categories c ON c.id = pec.category_id
+LEFT JOIN categories par ON par.id = c.parent_id
+WHERE pec.post_id = ANY(sqlc.arg(post_ids)::uuid[])
+ORDER BY pec.post_id, pec.position;
 
 -- name: ListSimilarTools :many
 -- The generated list on /tool/{slug}/alternatives: visible tools sharing a
@@ -703,6 +756,17 @@ WHERE p.is_published
     OR EXISTS (
       SELECT 1 FROM post_tools pt
       WHERE pt.post_id = p.id AND pt.tool_id = sqlc.arg(tool_filter)::uuid
+    )
+  )
+  -- Same category filter as ListPublishedPosts.
+  AND (
+    sqlc.arg(use_category_filter)::boolean = false
+    OR EXISTS (
+      SELECT 1 FROM post_effective_categories pec
+      JOIN categories pc_c ON pc_c.id = pec.category_id
+      LEFT JOIN categories pc_p ON pc_p.id = pc_c.parent_id
+      WHERE pec.post_id = p.id
+        AND (pc_c.slug = sqlc.arg(category_filter)::text OR pc_p.slug = sqlc.arg(category_filter)::text)
     )
   );
 

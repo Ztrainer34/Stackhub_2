@@ -109,6 +109,13 @@ type PostComment struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type PostEffectiveCategory struct {
+	PostID     uuid.UUID `json:"post_id"`
+	CategoryID int32     `json:"category_id"`
+	Position   int32     `json:"position"`
+	IsExplicit bool      `json:"is_explicit"`
+}
+
 type PostMedia struct {
 	ID        uuid.UUID          `json:"id"`
 	PostID    uuid.UUID          `json:"post_id"`
