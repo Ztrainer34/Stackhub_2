@@ -1,12 +1,12 @@
 # Starts the StackHub backend locally with backend/.env loaded.
 #
-# The server does NOT read .env itself — main.go only calls os.LookupEnv, and
+# The server does NOT read .env itself - main.go only calls os.LookupEnv, and
 # panics on the first variable it cannot find. start.sh works around this with
 # `env $(cat .env | xargs) go run ...`, which has no PowerShell equivalent. This
 # script is that equivalent.
 #
 # Variables are set for THIS PROCESS ONLY, so nothing leaks into the terminal
-# session afterwards — which matters, because a stray SUPABASE_URL left in a
+# session afterwards - which matters, because a stray SUPABASE_URL left in a
 # shell is how a script ends up writing to production.
 #
 #   cd backend
@@ -17,7 +17,7 @@ Set-Location $PSScriptRoot
 
 if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
     # winget writes Go into the MACHINE PATH, but a process started before the
-    # install keeps its old environment — and every terminal VS Code spawns
+    # install keeps its old environment - and every terminal VS Code spawns
     # inherits VS Code's. A new tab does not help; only restarting the editor
     # does. Rather than fail, add the standard location for this process.
     $goBin = "C:\Program Files\Go\bin"
@@ -53,7 +53,7 @@ foreach ($line in Get-Content ".env") {
 }
 
 if ($loaded -eq 0) {
-    Write-Host "backend\.env is empty — nothing to load." -ForegroundColor Red
+    Write-Host "backend\.env is empty - nothing to load." -ForegroundColor Red
     Write-Host "The file exists but has no KEY=value lines. Did the paste get saved?"
     exit 1
 }
