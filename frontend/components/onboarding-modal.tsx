@@ -146,7 +146,11 @@ export function OnboardingModal() {
               {message && (
                 <p
                   className={`text-sm ${
-                    status === "available" ? "text-green-600" : "text-red-600"
+                    status === "valid"
+                      ? "text-green-600"
+                      : status === "checking"
+                        ? "text-muted-foreground"
+                        : "text-red-600"
                   }`}
                 >
                   {message}

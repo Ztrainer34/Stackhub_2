@@ -19,7 +19,7 @@ export function usernameProblem(raw: string): string | null {
   if (length < 3) return "Username must be at least 3 characters long";
   if (length > 30) return "Username must be at most 30 characters long";
   if (!USERNAME_PATTERN.test(username)) {
-    return "Username can only contain lowercase letters, numbers, hyphens and underscores";
+    return "Username can only contain lowercase letters, numbers, hyphens and underscores (no spaces)";
   }
   return null;
 }

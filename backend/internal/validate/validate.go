@@ -48,7 +48,7 @@ func UsernameProblem(username string) string {
 	case utf8.RuneCountInString(username) > 30:
 		return "Username must be at most 30 characters long"
 	case !usernamePattern.MatchString(username):
-		return "Username can only contain lowercase letters, numbers, hyphens and underscores"
+		return "Username can only contain lowercase letters, numbers, hyphens and underscores (no spaces)"
 	}
 	return ""
 }

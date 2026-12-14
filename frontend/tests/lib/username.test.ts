@@ -10,7 +10,7 @@ import { normalizeUsername, usernameProblem } from "@/lib/username";
 const TOO_SHORT = "Username must be at least 3 characters long";
 const TOO_LONG = "Username must be at most 30 characters long";
 const BAD_CHARS =
-  "Username can only contain lowercase letters, numbers, hyphens and underscores";
+  "Username can only contain lowercase letters, numbers, hyphens and underscores (no spaces)";
 
 describe("normalizeUsername", () => {
   it("trims surrounding whitespace and lowercases", () => {
