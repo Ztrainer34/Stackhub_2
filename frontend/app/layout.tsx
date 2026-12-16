@@ -7,6 +7,7 @@ import { OnboardingModal } from "@/components/onboarding-modal";
 import { getServerAuthState } from "@/lib/auth-server";
 import { Toaster } from "@/components/ui/sonner";
 import { SiteFooter } from "@/components/site-footer";
+import { NavigationLoader } from "@/components/navigation-loader";
 import { DEFAULT_OG_IMAGE } from "@/lib/og";
 import { HOME_TITLE, SITE_DESCRIPTION, SITE_URL } from "@/lib/seo";
 import { GoogleTagManager } from "@next/third-parties/google";
@@ -74,6 +75,7 @@ export default async function RootLayout({
           <main className="flex-1">{children}</main>
           <SiteFooter />
           <OnboardingModal />
+          <NavigationLoader />
           <Toaster />
           {analyticsEnabled && (
             <>

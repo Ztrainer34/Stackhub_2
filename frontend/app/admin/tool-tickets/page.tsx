@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import Link from "next/link";
+import { Loader } from "@/components/loader";
 import { Eye, Clock, CheckCircle, XCircle, ExternalLink, AlertCircle } from "lucide-react";
 import { useToolTickets } from "@/lib/queries/use-admin";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -61,9 +62,9 @@ export default function ToolTicketsPage() {
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Tool Tickets</h1>
-            <p className="text-muted-foreground">Loading...</p>
           </div>
         </div>
+        <Loader />
       </div>
     );
   }
