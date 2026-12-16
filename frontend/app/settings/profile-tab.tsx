@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Loader } from "@/components/loader";
 import { AvatarEditor } from "./avatar-editor";
 import { useAuth } from "@/lib/queries/use-auth";
 import { useUpdateProfile } from "@/lib/queries/use-profile-actions";
@@ -41,7 +42,7 @@ export function ProfileTab() {
   }, []);
 
   if (auth.isLoading || auth.data?.status !== 'authenticated') {
-    return <div>Loading...</div>;
+    return <Loader />;
   }
 
   const user = auth.data.user;

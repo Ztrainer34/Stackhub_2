@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import Link from "next/link";
+import { Loader } from "@/components/loader";
 import { ArrowLeft, ExternalLink, User, Calendar, FileText, AlertCircle } from "lucide-react";
 import { TicketActions } from "./ticket-actions";
 import { useToolTicket } from "@/lib/queries/use-admin";
@@ -59,10 +60,8 @@ export default function ToolTicketDetailPage({ params }: ToolTicketDetailPagePro
               Back to Tickets
             </Button>
           </Link>
-          <div className="flex-1">
-            <h1 className="text-3xl font-bold tracking-tight">Loading...</h1>
-          </div>
         </div>
+        <Loader />
       </div>
     );
   }
