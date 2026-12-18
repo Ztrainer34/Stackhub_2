@@ -76,6 +76,9 @@ export async function generateMetadata({
   };
 }
 
+// Hidden until posting a comment works.
+const SHOW_COMMENTS: boolean = false;
+
 export default async function PlaybookPage({
   params,
 }: {
@@ -103,7 +106,7 @@ export default async function PlaybookPage({
   
   const post = postResponse.post;
 
-  const [postContentError, postContent] = await to(getPostContent(post.id));
+  const [postContentError, postContent] = await to(getPostContent(post.id, supabase));
 
   if (postContentError) {
     notFound();
@@ -205,8 +208,9 @@ export default async function PlaybookPage({
             lastDraftUpdateAt={post.last_draft_update}
           />
 
-          {/* FIXME */}
-          <PostComments postId={post.id} isAuthenticated={isAuthenticated} />
+          {SHOW_COMMENTS && (
+            <PostComments postId={post.id} isAuthenticated={isAuthenticated} />
+          )}
 
           <div>
             
