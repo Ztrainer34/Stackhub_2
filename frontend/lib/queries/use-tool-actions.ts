@@ -10,7 +10,57 @@ import {
   unfollowTool,
   getTool,
 } from "../tool";
+import { toast } from "sonner";
 import { createClient } from "@/utils/supabase/client";
+import {
+  applyAddToStack,
+  applyAddToWatchlist,
+  applyAddToOldStack,
+  applyRemoveFromStack,
+  applyRemoveFromWatchlist,
+  applyRemoveFromOldStack,
+} from "@/lib/tool-list-state";
+import { toolActionMessage, ToolAction, ToolBefore } from "@/lib/tool-action-toasts";
+
+/**
+ * Success toast after a tool icon is tapped: on touch screens the icons'
+ * tooltips never show, so this says what just happened. One toast per tool,
+ * so quick repeated taps replace it instead of stacking. Removals get an Undo.
+ * Errors are still reported by the components that call these hooks.
+ */
+function showToolToast(
+  toolId: string,
+  action: ToolAction,
+  before: unknown,
+  undo?: () => Promise<unknown>
+) {
+  const { title, description } = toolActionMessage(action, before as ToolBefore | undefined);
+  toast.success(title, {
+    id: `tool-action-${toolId}`,
+    description,
+    duration: undo ? 4000 : 2000,
+    // Set explicitly (even to undefined) so a replaced toast drops an old Undo.
+    action: undo
+      ? {
+          label: "Undo",
+          onClick: () => {
+            undo().catch(() =>
+              toast.error("Something went wrong", {
+                description: "Could not undo. Please try again.",
+              })
+            );
+          },
+        }
+      : undefined,
+  });
+}
+
+/** After an undo, refresh the profile lists too (the row may have left the page). */
+function refreshProfileLists(queryClient: ReturnType<typeof useQueryClient>) {
+  for (const key of ["user-stack", "user-watchlist", "user-old-stack", "followed-tools"]) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
 
 export function useTool(toolId: string) {
   return useQuery({
@@ -38,22 +88,10 @@ export function useAddToStack() {
       // Snapshot the previous value
       const previousTool = queryClient.getQueryData(["tool", toolId]);
       
-      // Optimistically update to the new value.
-      // A tool belongs to at most one list: adding to the stack clears the
-      // watchlist and old stack flags. The server also auto-follows the tool,
-      // so show that straight away instead of waiting for a refetch.
-      queryClient.setQueryData(["tool", toolId], (old: unknown) => {
-        if (old && typeof old === 'object') {
-          return {
-            ...old,
-            is_in_stack: true,
-            is_in_watchlist: false,
-            is_in_old_stack: false,
-            is_followed: true,
-          };
-        }
-        return old;
-      });
+      // Optimistically apply the same rule the Go handler applies.
+      queryClient.setQueryData(["tool", toolId], (old: unknown) =>
+        old && typeof old === "object" ? applyAddToStack(old) : old
+      );
 
       // Return context with the snapshotted value
       return { previousTool };
@@ -62,6 +100,8 @@ export function useAddToStack() {
       // If the mutation fails, roll back
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "add-stack", context?.previousTool),
     onSettled: () => {
       // Don't refetch the tool, just the lists it moved between.
       queryClient.invalidateQueries({ queryKey: ["stack"] });
@@ -72,6 +112,7 @@ export function useAddToStack() {
 
 export function useRemoveFromStack() {
   const queryClient = useQueryClient();
+  const undoMutation = useAddToStack();
 
   return useMutation({
     mutationFn: (toolId: string) => {
@@ -82,18 +123,20 @@ export function useRemoveFromStack() {
       await queryClient.cancelQueries({ queryKey: ["tool", toolId] });
       const previousTool = queryClient.getQueryData(["tool", toolId]);
       
-      queryClient.setQueryData(["tool", toolId], (old: unknown) => {
-        if (old && typeof old === 'object') {
-          return { ...old, is_in_stack: false };
-        }
-        return old;
-      });
+      queryClient.setQueryData(["tool", toolId], (old: unknown) =>
+        old && typeof old === "object" ? applyRemoveFromStack(old) : old
+      );
       
       return { previousTool };
     },
     onError: (_err, toolId, context) => {
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "remove-stack", context?.previousTool, async () => {
+        await undoMutation.mutateAsync(toolId);
+        refreshProfileLists(queryClient);
+      }),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["stack"] });
     },
@@ -112,33 +155,28 @@ export function useAddToWatchlist() {
       await queryClient.cancelQueries({ queryKey: ["tool", toolId] });
       const previousTool = queryClient.getQueryData(["tool", toolId]);
       
-      // A tool belongs to at most one list: adding to the watchlist clears the
-      // stack and old stack flags.
-      queryClient.setQueryData(["tool", toolId], (old: unknown) => {
-        if (old && typeof old === 'object') {
-          return {
-            ...old,
-            is_in_watchlist: true,
-            is_in_stack: false,
-            is_in_old_stack: false,
-          };
-        }
-        return old;
-      });
+      queryClient.setQueryData(["tool", toolId], (old: unknown) =>
+        old && typeof old === "object" ? applyAddToWatchlist(old) : old
+      );
 
       return { previousTool };
     },
     onError: (_err, toolId, context) => {
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "add-watchlist", context?.previousTool),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+      // Auto-follow means the followed-tools list changed too.
+      queryClient.invalidateQueries({ queryKey: ["followed-tools"] });
     },
   });
 }
 
 export function useRemoveFromWatchlist() {
   const queryClient = useQueryClient();
+  const undoMutation = useAddToWatchlist();
 
   return useMutation({
     mutationFn: (toolId: string) => {
@@ -149,18 +187,20 @@ export function useRemoveFromWatchlist() {
       await queryClient.cancelQueries({ queryKey: ["tool", toolId] });
       const previousTool = queryClient.getQueryData(["tool", toolId]);
 
-      queryClient.setQueryData(["tool", toolId], (old: unknown) => {
-        if (old && typeof old === 'object') {
-          return { ...old, is_in_watchlist: false };
-        }
-        return old;
-      });
+      queryClient.setQueryData(["tool", toolId], (old: unknown) =>
+        old && typeof old === "object" ? applyRemoveFromWatchlist(old) : old
+      );
 
       return { previousTool };
     },
     onError: (_err, toolId, context) => {
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "remove-watchlist", context?.previousTool, async () => {
+        await undoMutation.mutateAsync(toolId);
+        refreshProfileLists(queryClient);
+      }),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["watchlist"] });
     },
@@ -179,34 +219,29 @@ export function useAddToOldStack() {
       await queryClient.cancelQueries({ queryKey: ["tool", toolId] });
       const previousTool = queryClient.getQueryData(["tool", toolId]);
 
-      // Archiving moves the tool out of the active stack and the watchlist.
-      queryClient.setQueryData(["tool", toolId], (old: unknown) => {
-        if (old && typeof old === "object") {
-          return {
-            ...old,
-            is_in_old_stack: true,
-            is_in_stack: false,
-            is_in_watchlist: false,
-          };
-        }
-        return old;
-      });
+      queryClient.setQueryData(["tool", toolId], (old: unknown) =>
+        old && typeof old === "object" ? applyAddToOldStack(old) : old
+      );
 
       return { previousTool };
     },
     onError: (_err, toolId, context) => {
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "add-old-stack", context?.previousTool),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["old-stack"] });
       queryClient.invalidateQueries({ queryKey: ["stack"] });
       queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+      queryClient.invalidateQueries({ queryKey: ["followed-tools"] });
     },
   });
 }
 
 export function useRemoveFromOldStack() {
   const queryClient = useQueryClient();
+  const undoMutation = useAddToOldStack();
 
   return useMutation({
     mutationFn: (toolId: string) => {
@@ -217,18 +252,20 @@ export function useRemoveFromOldStack() {
       await queryClient.cancelQueries({ queryKey: ["tool", toolId] });
       const previousTool = queryClient.getQueryData(["tool", toolId]);
 
-      queryClient.setQueryData(["tool", toolId], (old: unknown) => {
-        if (old && typeof old === "object") {
-          return { ...old, is_in_old_stack: false };
-        }
-        return old;
-      });
+      queryClient.setQueryData(["tool", toolId], (old: unknown) =>
+        old && typeof old === "object" ? applyRemoveFromOldStack(old) : old
+      );
 
       return { previousTool };
     },
     onError: (_err, toolId, context) => {
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "remove-old-stack", context?.previousTool, async () => {
+        await undoMutation.mutateAsync(toolId);
+        refreshProfileLists(queryClient);
+      }),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["old-stack"] });
     },
@@ -259,6 +296,8 @@ export function useFollowTool() {
     onError: (_err, toolId, context) => {
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "follow", context?.previousTool),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["followed-tools"] });
     },
@@ -267,6 +306,7 @@ export function useFollowTool() {
 
 export function useUnfollowTool() {
   const queryClient = useQueryClient();
+  const undoMutation = useFollowTool();
 
   return useMutation({
     mutationFn: (toolId: string) => {
@@ -289,6 +329,11 @@ export function useUnfollowTool() {
     onError: (_err, toolId, context) => {
       queryClient.setQueryData(["tool", toolId], context?.previousTool);
     },
+    onSuccess: (_data, toolId, context) =>
+      showToolToast(toolId, "unfollow", context?.previousTool, async () => {
+        await undoMutation.mutateAsync(toolId);
+        refreshProfileLists(queryClient);
+      }),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["followed-tools"] });
     },

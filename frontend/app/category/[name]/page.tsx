@@ -1,191 +1,65 @@
-"use client";
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
+import { permanentRedirect } from "next/navigation";
+import { getCategoryTree } from "@/lib/rankings/queries";
+import { categoryHref, findCategory, findSubcategory, subcategoryHref } from "@/lib/rankings/ranking";
 
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-} from "@/components/ui/card";
-import { ToolLogo } from "@/components/tool-logo";
-import { Skeleton } from "@/components/ui/skeleton";
-import Link from "next/link";
-import { Tool, toolHref } from "@/lib/tool";
-import { Pagination } from "@/components/pagination";
-import { useSearchParams, useRouter } from "next/navigation";
-import { useCategoryTools, useCategory } from "@/lib/queries/use-category-tools";
-import { use, useEffect } from "react";
-import { ToolActions } from "@/components/tool-actions";
+import { Category, categoryRedirect, getCategoryBySlug } from "@/lib/category";
+import { CategoryPage } from "./category-page";
 
-interface ToolCardProps {
-  tool: Tool
+/** The ranking page of a category, or null when the rankings do not list it. */
+async function rankingPath(category: Category): Promise<string | null> {
+  const tree = await getCategoryTree();
+  if (category.parent_slug) {
+    const found = findSubcategory(tree, category.parent_slug, category.slug);
+    return found ? subcategoryHref(found.category, found.sub) : null;
+  }
+  const found = findCategory(tree, category.slug);
+  return found ? categoryHref(found) : null;
 }
 
-function ToolCard({ tool }: ToolCardProps) {
-  const truncatedDescription = tool.description && tool.description.length > 200
-    ? tool.description.substring(0, 200) + "..."
-    : tool.description || "No description available";
-
-  return (
-    <Link href={toolHref(tool)}>
-      <Card className="h-full hover:shadow-lg transition-shadow duration-200 cursor-pointer flex flex-col">
-        <CardContent className="p-6 flex flex-col flex-1">
-          <div className="flex items-start gap-4 mb-4">
-            <div className="flex-shrink-0">
-              <div className="bg-white rounded-lg border shadow-sm flex items-center justify-center p-2">
-                <ToolLogo
-                  name={tool.name}
-                  logoUrl={tool.logo_url}
-                  size="md"
-                />
-              </div>
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                  {tool.name || "Unnamed Tool"}
-                </h3>
-                <ToolActions tool={tool} variant="mini" />
-              </div>
-              <p className="text-sm text-gray-600 leading-relaxed">
-                {truncatedDescription}
-              </p>
-            </div>
-          </div>
-
-          {/* Spacer to push categories to bottom */}
-          <div className="flex-1" />
-
-          {/* Categories */}
-          {tool.categories && tool.categories.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {tool.categories.slice(0, 3).map((category) => (
-                <Badge
-                  key={category.id}
-                  variant="secondary"
-                  className="text-xs"
-                >
-                  {category.name}
-                </Badge>
-              ))}
-              {tool.categories.length > 3 && (
-                <Badge variant="outline" className="text-xs">
-                  +{tool.categories.length - 3} more
-                </Badge>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </Link>
-  );
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ name: string }>;
+}): Promise<Metadata> {
+  const { name } = await params;
+  const category = await getCategoryBySlug(decodeURIComponent(name)).catch(() => null);
+  if (!category) return {};
+  if (category.is_retired) return { robots: NOINDEX };
+  return {
+    title: `${category.name} tools for GTMs | StackHub`,
+    description: `Browse ${category.name} tools, with the playbooks and real stacks that use them.`,
+    // The ranking of the same category is the stronger page for the same
+    // searches, so this one points search engines there, when it exists.
+    ...(await rankingPath(category)
+      .then((path) => (path ? { alternates: { canonical: path } } : {}))
+      .catch(() => ({}))),
+  };
 }
 
-export default function CategoryPage({
+export default async function Page({
   params,
 }: {
   params: Promise<{ name: string }>;
 }) {
-  const { name } = use(params);
-  const categorySlug = decodeURIComponent(name);
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  
-  const currentPage = parseInt(searchParams.get('page') || '1');
-  
-  const { data: toolsData, isLoading: toolsLoading, error: toolsError } = useCategoryTools(categorySlug, currentPage);
-  const { data: category, isLoading: categoryLoading, error: categoryError } = useCategory(categorySlug);
+  const { name } = await params;
+  const slug = decodeURIComponent(name);
 
-  useEffect(() => {
-    console.log(toolsData)
-    console.log(category)
-  }, [toolsData, category])
+  // A failed lookup is not a reason to fail the page: the client component
+  // fetches again and shows its own error.
+  let category: Category | null = null;
+  try {
+    category = await getCategoryBySlug(slug);
+  } catch {
+    category = null;
+  }
 
-  const handlePageChange = (page: number) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (page === 1) {
-      params.delete('page');
-    } else {
-      params.set('page', page.toString());
-    }
-    router.push(`?${params.toString()}`);
-  };
+  // A retired category moves for good to its replacement (or /tools), so search
+  // engines move its ranking there too. Permanent (308, which search engines
+  // treat as a 301): browsers remember it, so a wrong mapping needs fixing fast.
+  const target = category ? categoryRedirect(category) : null;
+  if (target) permanentRedirect(target);
 
-  // Handle errors in client component - don't use notFound() in client components
-
-  const LoadingSkeleton = () => (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      {Array.from({ length: 12 }).map((_, i) => (
-        <Skeleton key={i} className="h-[280px] w-full rounded-lg" />
-      ))}
-    </div>
-  );
-
-  const isLoading = toolsLoading || categoryLoading;
-  const hasData = toolsData?.data && category;
-
-  return (
-    <div className="min-h-screen bg-background">
-      <div className="container mx-auto px-4 py-8 max-w-6xl">
-        {/* Header Section */}
-        <div className="mb-8">
-          {isLoading ? (
-            <div className="space-y-2">
-              <Skeleton className="h-8 w-64" />
-              <Skeleton className="h-6 w-48" />
-            </div>
-          ) : (toolsError || categoryError) ? (
-            <>
-              <h1 className="text-3xl font-bold mb-2">Error Loading Category</h1>
-              <p className="text-muted-foreground text-lg">
-                Unable to load this category. Please try again later.
-              </p>
-            </>
-          ) : hasData ? (
-            <>
-              <h1 className="text-3xl font-bold mb-2">{category.name}</h1>
-              <p className="text-muted-foreground text-lg">
-                {toolsData.total_count || 0} tool{toolsData.total_count !== 1 ? 's' : ''} in this category
-              </p>
-            </>
-          ) : (
-            <>
-              <h1 className="text-3xl font-bold mb-2">Category Not Found</h1>
-              <p className="text-muted-foreground text-lg">
-                This category does not exist or has no tools.
-              </p>
-            </>
-          )}
-        </div>
-
-        {/* Tools Grid */}
-        {isLoading ? (
-          <LoadingSkeleton />
-        ) : (toolsError || categoryError) ? (
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">Unable to load tools for this category.</p>
-          </div>
-        ) : hasData && toolsData.data.length > 0 ? (
-          <>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {toolsData.data.map((tool) => (
-                <ToolCard key={tool.id} tool={tool} />
-              ))}
-            </div>
-
-            {/* Pagination */}
-            <Pagination
-              currentPage={toolsData.page}
-              totalPages={toolsData.total_pages}
-              totalCount={toolsData.total_count}
-              onPageChange={handlePageChange}
-              itemName="tools"
-            />
-          </>
-        ) : (
-          <div className="text-center py-12">
-            <p className="text-muted-foreground">No tools found in this category.</p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  return <CategoryPage categorySlug={slug} />;
 }

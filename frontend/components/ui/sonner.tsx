@@ -20,8 +20,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
           // mark these important so the toast body stays readable.
           description:
             "group-[.toast]:!text-foreground group-[.toast]:!opacity-100",
+          // A text link ("Undo"), not a filled button. Important, because
+          // sonner's own [data-button] styles would otherwise win.
           actionButton:
-            "group-[.toast]:bg-primary group-[.toast]:text-primary-foreground",
+            "!bg-transparent !px-1 !text-foreground !font-medium underline underline-offset-4 hover:opacity-70",
           cancelButton:
             "group-[.toast]:bg-muted group-[.toast]:text-muted-foreground",
         },

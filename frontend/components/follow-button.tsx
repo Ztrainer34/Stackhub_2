@@ -11,6 +11,12 @@ interface FollowButtonProps {
   size?: "sm" | "default" | "lg";
   variant?: "default" | "outline" | "secondary" | "ghost" | "link" | "destructive";
   initialFollowing?: boolean;
+  /** Called with the new state on every (optimistic or reverted) change. */
+  onFollowChange?: (following: boolean) => void;
+  /** Variant once followed. Defaults to "secondary". */
+  followingVariant?: FollowButtonProps["variant"];
+  /** Show the person icon before the label. Defaults to true. */
+  showIcon?: boolean;
 }
 
 export function FollowButton({
@@ -18,7 +24,10 @@ export function FollowButton({
   className,
   size = "sm",
   variant = "default",
-  initialFollowing = false
+  initialFollowing = false,
+  onFollowChange,
+  followingVariant = "secondary",
+  showIcon = true,
 }: FollowButtonProps) {
   // Tracked alongside the id it belongs to: moving from one profile to another
   // reuses this component, which would otherwise keep showing the previous
@@ -32,8 +41,10 @@ export function FollowButton({
     setFollowState({ userId, following: initialFollowing });
   }
   const isFollowed = followState.following;
-  const setIsFollowed = (following: boolean) =>
+  const setIsFollowed = (following: boolean) => {
     setFollowState({ userId, following });
+    onFollowChange?.(following);
+  };
 
   const followUserMutation = useFollowUser();
   const unfollowUserMutation = useUnfollowUser();
@@ -73,10 +84,11 @@ export function FollowButton({
     <Button 
       size={size}
       onClick={handleClick}
-      variant={isFollowed ? "secondary" : variant}
+      variant={isFollowed ? followingVariant : variant}
       className={className}
+      aria-pressed={isFollowed}
     >
-      <UserPlus className="w-4 h-4 mr-2" />
+      {showIcon && <UserPlus className="w-4 h-4 mr-2" />}
       {isFollowed ? "Following" : "Follow"}
     </Button>
   );

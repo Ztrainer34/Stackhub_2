@@ -1,10 +1,14 @@
 import { SupabaseClient } from "@supabase/supabase-js";
 import { Vendor } from "./vendor";
 import { fetchApi, fetchApiAuthenticated } from "./api";
+import { apiPath } from "@/lib/api-path";
 
 export type Category = {
   id: number;
   name: string;
+  slug?: string;
+  /** Name of the parent category, when there is one. */
+  parent?: string | null;
 };
 
 export type Tool = {
@@ -31,8 +35,71 @@ export type Tool = {
   is_owner?: boolean;
   /** Somebody already owns the page, so the claim call to action is hidden. */
   is_claimed?: boolean;
+  /**
+   * Hidden from browsing (search, listings, categories). The page still loads
+   * for old links but asks search engines not to index it.
+   */
+  is_hidden?: boolean;
+  /** People with the tool in their ACTIVE stack (old stacks, watchlists and test accounts excluded). */
+  active_stack_count?: number;
+  /** The signed-in viewer asked for a personal affiliate link for this tool. */
+  is_affiliate_requested?: boolean;
   added_at?: string;
 };
+
+/** One person in the "Stacks with {tool}" block of a tool page. */
+export type ToolStackOwner = {
+  id: string;
+  username: string;
+  display_name: string;
+  bio: string | null;
+  avatar_url: string | null;
+  /** The start of their active stack (6 at most), the page's tool first. */
+  tools: { id: string; name: string; logo_url: string | null }[];
+  /** How many tools their active stack holds in all. */
+  tool_count: number;
+};
+
+export type ToolStacksResponse = {
+  stacks: ToolStackOwner[];
+  total_count: number;
+};
+
+/** People with the tool in their active stack (public). */
+export async function listToolStacks(
+  toolId: string,
+  limit: number = 6
+): Promise<ToolStacksResponse> {
+  const resp = await fetchApi(`${apiPath`/tool/${toolId}/stacks`}?limit=${limit}`);
+  if (!resp.ok) throw new Error("Failed to list stacks");
+  return (await resp.json()) as ToolStacksResponse;
+}
+
+/** Record that the signed-in user wants a personal affiliate link. */
+export async function requestAffiliateLink(
+  supabaseClient: SupabaseClient,
+  toolId: string
+): Promise<void> {
+  const response = await fetchApiAuthenticated(
+    supabaseClient,
+    apiPath`/user/affiliate-requests/${toolId}`,
+    { method: "PUT" }
+  );
+  if (!response.ok) throw new Error("Failed to save the request");
+}
+
+/** Take the signed-in user off the tool's affiliate list. */
+export async function cancelAffiliateLinkRequest(
+  supabaseClient: SupabaseClient,
+  toolId: string
+): Promise<void> {
+  const response = await fetchApiAuthenticated(
+    supabaseClient,
+    apiPath`/user/affiliate-requests/${toolId}`,
+    { method: "DELETE" }
+  );
+  if (!response.ok) throw new Error("Failed to cancel the request");
+}
 
 export type PaginatedToolsResponse = {
   data: Tool[];
@@ -131,7 +198,7 @@ export async function getTool(
   id: string
 ): Promise<Tool> {
 
-  const response = await fetchApiAuthenticated(supabaseClient, `/tool/${id}`);
+  const response = await fetchApiAuthenticated(supabaseClient, apiPath`/tool/${id}`);
 
   if (!response.ok) {
     throw new Error(`Failed to fetch tool: ${response.status}`);
@@ -179,7 +246,7 @@ export async function addToStack(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/stack/${toolId}`,
+    apiPath`/user/stack/${toolId}`,
     { method: "PUT" }
   );
 
@@ -192,7 +259,7 @@ export async function removeFromStack(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/stack/${toolId}`,
+    apiPath`/user/stack/${toolId}`,
     { method: "DELETE" }
   );
 
@@ -205,7 +272,7 @@ export async function addToOldStack(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/old-stack/${toolId}`,
+    apiPath`/user/old-stack/${toolId}`,
     { method: "PUT" }
   );
 
@@ -218,7 +285,7 @@ export async function removeFromOldStack(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/old-stack/${toolId}`,
+    apiPath`/user/old-stack/${toolId}`,
     { method: "DELETE" }
   );
 
@@ -231,7 +298,7 @@ export async function addToWatchlist(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/watchlist/${toolId}`,
+    apiPath`/user/watchlist/${toolId}`,
     { method: "PUT" }
   );
 
@@ -244,7 +311,7 @@ export async function removeFromWatchlist(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/watchlist/${toolId}`,
+    apiPath`/user/watchlist/${toolId}`,
     { method: "DELETE" }
   );
 
@@ -257,7 +324,7 @@ export async function followTool(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/followed-tools/${toolId}`,
+    apiPath`/user/followed-tools/${toolId}`,
     { method: "PUT" }
   );
 
@@ -270,7 +337,7 @@ export async function unfollowTool(
 ): Promise<void> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/user/followed-tools/${toolId}`,
+    apiPath`/user/followed-tools/${toolId}`,
     { method: "DELETE" }
   );
 
@@ -379,7 +446,7 @@ export async function updateToolPage(
 ): Promise<Tool> {
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/tool/${toolId}/page`,
+    apiPath`/tool/${toolId}/page`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -406,7 +473,7 @@ export async function uploadToolLogo(
 
   const response = await fetchApiAuthenticated(
     supabaseClient,
-    `/tool/${toolId}/logo`,
+    apiPath`/tool/${toolId}/logo`,
     { method: "POST", body }
   );
 

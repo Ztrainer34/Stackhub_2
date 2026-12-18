@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
+import { StackHubLogo } from "@/components/stackhub-logo";
 import { UserAvatar } from "@/components/user-avatar";
 import {
   DropdownMenu,
@@ -12,13 +12,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
   LogOut,
   Plus,
   Settings,
@@ -26,7 +19,6 @@ import {
   Shield,
   Layers,
   BookOpen,
-  Blocks,
   GitCompare,
   Star,
   Wrench,
@@ -35,13 +27,14 @@ import { Button } from "@/components/ui/button";
 import { SearchForm } from "./search-form";
 import { MobileNavbar } from "./mobile-navbar";
 import { useNavbarTabs } from "./navbar-tabs-context";
-import LoginForm from "@/app/login/LoginForm";
 import NotificationBell from "./notification-bell";
+import { PublicNav } from "./site/public-nav";
+import { NAV_LINKS } from "./site/nav-links";
 
 interface User {
   id: string;
   username: string;
-  email_hash?: string;
+  is_admin?: boolean;
 }
 
 interface NavBarContentProps {
@@ -50,15 +43,26 @@ interface NavBarContentProps {
 
 export default function NavBarContent({ user }: NavBarContentProps) {
   const { tabsContent } = useNavbarTabs();
-  const [hideDialogTitle, setHideDialogTitle] = useState(false);
 
   return (
-    <header className="border-grid px-4 w-full border-b">
+    // relative: the logged-out menu and search drop down under the header.
+    <header className="relative border-grid px-4 w-full border-b">
       <div className="container-wrapper">
+        {!user && (
+          <div className="mx-auto flex h-14 max-w-7xl items-center">
+            <Link className="mr-4 flex items-center gap-2 lg:mr-6" href="/" aria-label="StackHub home">
+              <StackHubLogo className="h-7 w-7" />
+              <span className="hidden font-bold min-[360px]:inline">StackHub</span>
+            </Link>
+            <PublicNav />
+          </div>
+        )}
+        {user && (
         <div className="container flex justify-between h-14 items-center">
           {/* Desktop Logo */}
           <div className="mr-4 hidden md:flex">
-            <Link className="mr-4 flex items-center gap-2 lg:mr-6" href="/">
+            <Link className="mr-4 flex items-center gap-2 lg:mr-6" href="/" aria-label="StackHub home">
+              <StackHubLogo className="h-7 w-7" />
               <span className="hidden font-bold lg:inline-block">StackHub</span>
             </Link>
           </div>
@@ -66,24 +70,33 @@ export default function NavBarContent({ user }: NavBarContentProps) {
           {/* Mobile Logo */}
           <div className="flex md:hidden">
             <Link className="flex items-center gap-2" href="/">
+              <StackHubLogo className="h-7 w-7" />
               <span className="font-bold">StackHub</span>
             </Link>
           </div>
           
           {/* Mobile Menu Button */}
           <MobileNavbar user={user} />
-          
+
+          {/* The site's sections, as in the logged-out header. */}
+          <nav aria-label="Main" className="mr-4 hidden items-center gap-4 text-sm font-medium text-muted-foreground md:flex lg:gap-6">
+            {NAV_LINKS.map((l) => (
+              <Link key={l.href} href={l.href} className="hover:text-foreground">
+                {l.label}
+              </Link>
+            ))}
+          </nav>
+
           {/* Desktop Menu */}
-          <div className="hidden md:flex flex-1 items-center justify-end gap-3">
+          <div className="hidden md:flex min-w-0 flex-1 items-center justify-end gap-3">
             <SearchForm />
             <Link href="/new">
               <Button variant="ghost" className="w-10">
                 <Plus />
               </Button>
             </Link>
-            {user && <NotificationBell />}
-            {user ? (
-              <DropdownMenu>
+            <NotificationBell />
+            <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <div className="cursor-pointer">
                     <UserAvatar user={user} />
@@ -105,12 +118,7 @@ export default function NavBarContent({ user }: NavBarContentProps) {
                   </Link>
                   <Link href={`/${user.username}?tab=playbooks`}>
                     <DropdownMenuItem>
-                      <BookOpen /> Playbooks
-                    </DropdownMenuItem>
-                  </Link>
-                  <Link href={`/${user.username}?tab=combos`}>
-                    <DropdownMenuItem>
-                      <Blocks /> Combos
+                      <BookOpen /> My playbooks
                     </DropdownMenuItem>
                   </Link>
                   <Link href={`/${user.username}?tab=comparisons`}>
@@ -129,16 +137,27 @@ export default function NavBarContent({ user }: NavBarContentProps) {
                     </DropdownMenuItem>
                   </Link>
                   <DropdownMenuSeparator />
+                  {NAV_LINKS.map((l) => (
+                    <DropdownMenuItem key={l.href} asChild>
+                      <Link href={l.href}>
+                        <l.icon /> {l.label}
+                      </Link>
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
                   <Link href={"/settings"}>
                     <DropdownMenuItem>
                       <Settings /> Settings
                     </DropdownMenuItem>
                   </Link>
-                  <Link href={"/admin"}>
-                    <DropdownMenuItem>
-                      <Shield /> Admin
-                    </DropdownMenuItem>
-                  </Link>
+                  {/* Cosmetic: /admin itself 404s for non-admins, and the API refuses them. */}
+                  {user.is_admin && (
+                    <Link href={"/admin"}>
+                      <DropdownMenuItem>
+                        <Shield /> Admin
+                      </DropdownMenuItem>
+                    </Link>
+                  )}
                   <Link href={"/auth/logout"}>
                     <DropdownMenuItem>
                       <LogOut /> Sign out
@@ -146,26 +165,10 @@ export default function NavBarContent({ user }: NavBarContentProps) {
                   </Link>
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : (
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button variant="outline">Log In</Button>
-                </DialogTrigger>
-                <DialogContent className="p-10">
-                  {!hideDialogTitle && (
-                    <DialogHeader>
-                      <DialogTitle className="sm:text-center text-2xl">
-                        Welcome back
-                      </DialogTitle>
-                    </DialogHeader>
-                  )}
-                  <LoginForm onHideTitle={setHideDialogTitle} />
-                </DialogContent>
-              </Dialog>
-            )}
           </div>
         </div>
-        
+        )}
+
         {/* Profile tabs section */}
         {tabsContent && (
           <div>

@@ -1,10 +1,24 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+/**
+ * Supabase keeps the session in cookies named "sb-<project>-auth-token", split
+ * into ".0", ".1"... when long. No such cookie means nobody is signed in.
+ */
+export function hasSessionCookie(cookies: { name: string }[]): boolean {
+  return cookies.some((c) => c.name.startsWith("sb-"));
+}
+
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
   });
+
+  // A visitor with no session cookie (every crawler, most first visits) has
+  // nothing to refresh: skip the round trip to Supabase Auth on their request.
+  if (!hasSessionCookie(request.cookies.getAll())) {
+    return supabaseResponse;
+  }
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -35,20 +49,13 @@ export async function updateSession(request: NextRequest) {
 
   // IMPORTANT: DO NOT REMOVE auth.getUser()
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Called for its side effect: it refreshes the session cookies.
+  await supabase.auth.getUser();
 
-  if (
-    !user &&
-    !request.nextUrl.pathname.startsWith("/login") &&
-    !request.nextUrl.pathname.startsWith("/")
-  ) {
-    // no user, potentially respond by redirecting the user to the login page
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    return NextResponse.redirect(url);
-  }
+  // There is deliberately no login gate here. The template's one never fired —
+  // its `!pathname.startsWith("/")` is false for every path — and nothing
+  // relied on it: each protected page checks auth itself on the server
+  // (getServerAuthState), which is where that check belongs.
 
   // IMPORTANT: You *must* return the supabaseResponse object as it is.
   // If you're creating a new response object with NextResponse.next() make sure to:

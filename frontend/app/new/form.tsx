@@ -27,14 +27,31 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ToolLogo } from "@/components/tool-logo";
 import { toast } from "sonner";
 import { useCreatePost } from "@/lib/queries/use-post-actions";
+import {
+  MAX_GOAL_LENGTH,
+  alternativesTitle,
+  goalLabel,
+  goalPlaceholders,
+  postTypeLabel,
+  type PostType,
+} from "@/lib/post";
+import { GoalCounter } from "@/components/goal-counter";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
-const formSchema = z.object({
-  type: z.enum(["playbook", "combo", "comparison"], {
+export const formSchema = z.object({
+  type: z.enum(["playbook", "comparison", "alternatives"], {
     required_error: "Please select a post type.",
   }),
-  name: z.string().min(2, {
-    message: "Playbook must be at least 2 characters.",
-  }),
+  // Alternatives posts only: the tool they are alternatives to. It is not in
+  // `tools`; the backend links it as one of the post's tools.
+  subject_tool_id: z.string().uuid().optional(),
+  name: z.string(),
   tools: z.array(z.string().uuid()),
   suggested_tools: z
     .array(
@@ -46,82 +63,104 @@ const formSchema = z.object({
       })
     )
     .optional(),
-  description: z.string().max(500, {
-    message: "Goal must be at most 500 characters long.",
-  }),
-}).refine((data) => {
-  const totalTools = data.tools.length + (data.suggested_tools?.length || 0);
+  // Length is checked in superRefine below, not here. A field-level failure
+  // makes Zod skip superRefine entirely, so a too-long goal used to hide the
+  // name and tool-count errors — people fixed one thing, resubmitted, and were
+  // shown the next. Keeping the user-reachable rules together means they all
+  // report at once.
+  description: z.string(),
+  // Optional. "" is the "not answered" value the Select starts on, and the
+  // backend stores it as NULL. The three levels mirror the CHECK constraint on
+  // posts.experience_level.
+  experience_level: z
+    .enum(["", "beginner", "intermediate", "advanced"])
+    .optional(),
+}).superRefine((data, ctx) => {
+  // Mirrors the "{Type} name" label above the input, so the error reads the
+  // same way the field is introduced.
+  const typeLabel = postTypeLabel(data.type);
 
-  // Playbook requires at least 1 tool
-  if (data.type === "playbook") {
-    return totalTools >= 1;
+  if (data.description.length > MAX_GOAL_LENGTH) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Goal must be at most ${MAX_GOAL_LENGTH} characters long.`,
+      path: ["description"],
+    });
   }
 
-  // Combo and Comparison require at least 2 tools
-  if (data.type === "combo" || data.type === "comparison") {
-    return totalTools >= 2;
+  if (data.name.length < 2) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `${typeLabel} name must be at least 2 characters.`,
+      path: ["name"],
+    });
   }
 
-  return true;
-}, (data) => {
   const totalTools = data.tools.length + (data.suggested_tools?.length || 0);
 
-  if (data.type === "playbook") {
-    return {
+  if (data.type === "playbook" && totalTools < 1) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
       message: "A playbook requires at least 1 tool",
       path: ["tools"],
-    };
+    });
   }
 
-  if (data.type === "combo") {
-    return {
-      message: `A combo requires at least 2 tools (you have ${totalTools})`,
+  if (data.type === "comparison" && totalTools < 2) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `A ${data.type} requires at least 2 tools (you have ${totalTools})`,
       path: ["tools"],
-    };
+    });
   }
 
-  if (data.type === "comparison") {
-    return {
-      message: `A comparison requires at least 2 tools (you have ${totalTools})`,
-      path: ["tools"],
-    };
+  if (data.type === "alternatives") {
+    if (!data.subject_tool_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Pick the tool these are alternatives to",
+        path: ["subject_tool_id"],
+      });
+    }
+    // The subject is not counted here: these are the tools to use instead.
+    const alternatives = totalTools - (data.subject_tool_id && data.tools.includes(data.subject_tool_id) ? 1 : 0);
+    if (alternatives < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `An alternative requires at least 2 alternatives (you have ${alternatives})`,
+        path: ["tools"],
+      });
+    }
   }
-
-  return {
-    message: "Not enough tools selected",
-    path: ["tools"],
-  };
 });
 
+// A playbook now covers one OR MORE tools — it absorbed the old "combo"
+// type, which was only ever a playbook about several of them.
 const postTypeMetadata = {
   playbook: {
-    max_tools: 1,
-  },
-  combo: {
-    max_tools: 15,
+    max_tools: 10,
   },
   comparison: {
-    max_tools: 15,
+    max_tools: 10,
   },
-} as const;
-
-const goalPlaceholders = {
-  playbook:
-    "e.g. Know from which company your website visitors come from thanks to Hubspot",
-  combo:
-    "e.g. Capture website visitor companies in HubSpot and auto-send them a personalized cold email via Lemlist",
-  comparison:
-    "e.g. Decide whether HubSpot or Pipedrive is the better CRM for a small sales team",
-} as const;
+  // The subject is the tenth tool.
+  alternatives: {
+    max_tools: 9,
+  },
+} as const satisfies Record<PostType, { max_tools: number }>;
 
 export function PostCreationForm({
   user,
   type,
 }: {
   user: User;
-  type: "playbook" | "combo" | "comparison";
+  type: PostType;
 }) {
   const [, setToolName] = useState<string | undefined>(undefined);
+  // Alternatives posts: the tool they replace, and whether the author has
+  // typed their own title (until then it follows "Alternatives to {subject}").
+  const [subjectTool, setSubjectTool] = useState<AutocompletedTool | null>(null);
+  const [nameEdited, setNameEdited] = useState(false);
   const [suggestedTools, setSuggestedTools] = useState<SuggestedTool[]>([]);
   const [isNavigating, setIsNavigating] = useState(false);
 
@@ -133,6 +172,7 @@ export function PostCreationForm({
       tools: [],
       suggested_tools: [],
       description: "",
+      experience_level: "",
     },
   });
 
@@ -143,6 +183,7 @@ export function PostCreationForm({
     // Prepare the data with suggested tools
     const submitData = {
       ...data,
+      subject_tool_id: data.type === "alternatives" ? data.subject_tool_id : undefined,
       suggested_tools: suggestedTools.map((tool) => ({
         name: tool.name,
         description: tool.description,
@@ -181,6 +222,29 @@ export function PostCreationForm({
   );
 
   const postType = form.watch("type");
+
+  // The title follows the subject until the author types their own; leaving
+  // the alternatives type drops a title that was only ever the default.
+  const chooseSubject = (tool: AutocompletedTool | null) => {
+    setSubjectTool(tool);
+    form.setValue("subject_tool_id", tool?.id, { shouldValidate: form.formState.isSubmitted });
+    if (tool) {
+      // Listed as an alternative already: it is the subject now.
+      form.setValue("tools", form.getValues("tools").filter((id) => id !== tool.id));
+    }
+    if (!nameEdited) {
+      form.setValue("name", tool ? alternativesTitle(tool.name) : "", { shouldValidate: form.formState.isSubmitted });
+    }
+  };
+
+  useEffect(() => {
+    if (postType !== "alternatives" && !nameEdited && subjectTool) {
+      form.setValue("name", "");
+    }
+    if (postType === "alternatives" && !nameEdited && subjectTool) {
+      form.setValue("name", alternativesTitle(subjectTool.name));
+    }
+  }, [postType, nameEdited, subjectTool, form]);
 
   useEffect(() => {
     const tools = form.getValues("tools");
@@ -243,15 +307,15 @@ export function PostCreationForm({
                   </FormItem>
                   <FormItem className="flex items-center space-x-3 space-y-0">
                     <FormControl>
-                      <RadioGroupItem value="combo" />
-                    </FormControl>
-                    <FormLabel className="font-normal">Combo</FormLabel>
-                  </FormItem>
-                  <FormItem className="flex items-center space-x-3 space-y-0">
-                    <FormControl>
                       <RadioGroupItem value="comparison" />
                     </FormControl>
                     <FormLabel className="font-normal">Comparison</FormLabel>
+                  </FormItem>
+                  <FormItem className="flex items-center space-x-3 space-y-0">
+                    <FormControl>
+                      <RadioGroupItem value="alternatives" />
+                    </FormControl>
+                    <FormLabel className="font-normal">Alternative</FormLabel>
                   </FormItem>
                 </RadioGroup>
               </FormControl>
@@ -264,9 +328,17 @@ export function PostCreationForm({
           name="name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>{postType.charAt(0).toUpperCase() + postType.slice(1)} name</FormLabel>
+              <FormLabel>{postTypeLabel(postType)} name</FormLabel>
               <FormControl>
-                <Input {...field} />
+                <Input
+                  {...field}
+                  onChange={(e) => {
+                    field.onChange(e);
+                    // From the first keystroke the title is the author's,
+                    // even if they empty it to start again.
+                    setNameEdited(true);
+                  }}
+                />
               </FormControl>
               {/* <FormDescription>
                 This is your public display name.
@@ -275,18 +347,55 @@ export function PostCreationForm({
             </FormItem>
           )}
         />
+        {postType === "alternatives" && (
+          <FormField
+            control={form.control}
+            name="subject_tool_id"
+            render={() => (
+              <FormItem className="flex flex-col">
+                <FormLabel>Alternatives to which tool?</FormLabel>
+                <FormDescription>
+                  The tool people want to replace. It must already be on StackHub.
+                </FormDescription>
+                {subjectTool ? (
+                  <Card className="min-h-16">
+                    <CardContent className="p-3">
+                      <div className="flex flex-row gap-4 items-center justify-between">
+                        <div className="flex items-center gap-4">
+                          <ToolLogo name={subjectTool.name} logoUrl={subjectTool.logo_url} size="sm" />
+                          <div className="font-medium">{subjectTool.name}</div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          aria-label={`Remove ${subjectTool.name}`}
+                          onClick={() => chooseSubject(null)}
+                        >
+                          <Trash color="red" />
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <ToolSearch disabled={false} onSelect={(tool) => chooseSubject(tool)} />
+                )}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
         <FormField
           control={form.control}
           name="tools"
           render={({ field }) => (
             <FormItem className="flex flex-col">
-              <FormLabel>Tools featured</FormLabel>
+              <FormLabel>{postType === "alternatives" ? "Alternatives" : "Tools featured"}</FormLabel>
               <FormDescription>
                 {postType === "playbook"
-                  ? "Select 1 tool for your playbook"
-                  : postType === "combo"
-                  ? "Select at least 2 tools for your combo (max 15)"
-                  : "Select at least 2 tools for your comparison (max 15)"}
+                  ? "Select one or more tools for your playbook (max 10)"
+                  : postType === "comparison"
+                    ? "Select at least 2 tools for your comparison (max 10)"
+                    : "Select at least 2 tools to use instead (max 9)"}
               </FormDescription>
 
               {/* Regular tools */}
@@ -359,6 +468,10 @@ export function PostCreationForm({
                   postTypeMetadata[postType]!.max_tools
                 }
                 onSelect={(tool) => {
+                  if (postType === "alternatives" && tool.id === subjectTool?.id) {
+                    toast.info(`${tool.name} is the tool these are alternatives to.`);
+                    return;
+                  }
                   if (!field.value.includes(tool.id)) {
                     setKnownTools((prev) => new Map(prev).set(tool.id, tool));
                     form.setValue("tools", [...field.value, tool.id]);
@@ -377,9 +490,9 @@ export function PostCreationForm({
           name="description"
           render={({ field }) => (
             <FormItem className="flex flex-col">
-              <FormLabel>Goal of this {postType.charAt(0).toUpperCase() + postType.slice(1)}</FormLabel>
+              <FormLabel>{goalLabel(postType)}</FormLabel>
               <FormDescription>
-                Great goals are short and self explainatory
+                Great goals are short and self-explanatory
               </FormDescription>
               <FormControl>
                 <Textarea
@@ -388,6 +501,44 @@ export function PostCreationForm({
                   {...field}
                 />
               </FormControl>
+              <GoalCounter length={field.value.length} />
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        {/* Optional on purpose: this screen already asks a lot before anyone
+            can publish, and a required dropdown here is friction on the step
+            with the highest drop-off. */}
+        <FormField
+          control={form.control}
+          name="experience_level"
+          render={({ field }) => (
+            <FormItem className="flex flex-col">
+              <FormLabel>
+                Experience level{" "}
+                <span className="font-normal text-muted-foreground">
+                  Optional
+                </span>
+              </FormLabel>
+              <FormDescription>
+                What experience level should someone have to get the most out of
+                this {postTypeLabel(postType).toLowerCase()}?
+              </FormDescription>
+              <Select
+                onValueChange={field.onChange}
+                value={field.value ?? ""}
+              >
+                <FormControl>
+                  <SelectTrigger className="sm:w-64">
+                    <SelectValue placeholder="Select a level" />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  <SelectItem value="beginner">Beginner</SelectItem>
+                  <SelectItem value="intermediate">Intermediate</SelectItem>
+                  <SelectItem value="advanced">Advanced</SelectItem>
+                </SelectContent>
+              </Select>
               <FormMessage />
             </FormItem>
           )}
@@ -396,7 +547,7 @@ export function PostCreationForm({
           {(createPostMutation.isPending || isNavigating) && (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           )}
-          {(createPostMutation.isPending || isNavigating) ? "Creating..." : `Create ${form.getValues("type")}`}
+          {(createPostMutation.isPending || isNavigating) ? "Creating..." : `Create ${postTypeLabel(postType).toLowerCase()}`}
         </Button>
       </form>
     </Form>

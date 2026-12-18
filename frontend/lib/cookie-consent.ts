@@ -9,7 +9,11 @@ export interface CookieConsent {
   updatedAt: string;
 }
 
-const STORAGE_KEY = "cookie-consent";
+// Also read by the inline Consent Mode script in app/layout.tsx, before React
+// loads: rename it in both places.
+export const STORAGE_KEY = "cookie-consent";
+export const CONSENT_CHANGED_EVENT = "cookie-consent-changed";
+export const OPEN_BANNER_EVENT = "cookie-banner-open";
 
 export const defaultConsent: CookieConsent = {
   necessary: true,
@@ -47,7 +51,45 @@ export function setConsent(
   if (typeof window !== "undefined") {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
     // Let any listeners (e.g. a consent banner, analytics loader) react.
-    window.dispatchEvent(new CustomEvent("cookie-consent-changed", { detail: value }));
+    window.dispatchEvent(new CustomEvent(CONSENT_CHANGED_EVENT, { detail: value }));
   }
   return value;
+}
+
+/** True once the visitor has answered the banner or saved their settings. */
+export function hasDecided(consent: CookieConsent): boolean {
+  return consent.updatedAt !== "";
+}
+
+/**
+ * Global Privacy Control: a browser signal that means "do not track me". We
+ * treat it as a refusal when the visitor has not decided, and don't ask.
+ */
+export function hasGlobalPrivacyControl(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
+}
+
+/** Whether analytics may use cookies: only after an explicit yes. */
+export function analyticsCookiesAllowed(consent: CookieConsent): boolean {
+  return hasDecided(consent) && consent.marketingAnalytics;
+}
+
+export function onConsentChange(callback: (consent: CookieConsent) => void): () => void {
+  const handler = () => callback(getConsent());
+  window.addEventListener(CONSENT_CHANGED_EVENT, handler);
+  // Another tab changed it.
+  const storageHandler = (e: StorageEvent) => {
+    if (e.key === STORAGE_KEY) handler();
+  };
+  window.addEventListener("storage", storageHandler);
+  return () => {
+    window.removeEventListener(CONSENT_CHANGED_EVENT, handler);
+    window.removeEventListener("storage", storageHandler);
+  };
+}
+
+/** Shows the cookie banner again (the footer's "Cookie settings" link). */
+export function openCookieBanner(): void {
+  window.dispatchEvent(new Event(OPEN_BANNER_EVENT));
 }

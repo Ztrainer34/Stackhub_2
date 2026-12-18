@@ -26,7 +26,7 @@ export const cookiesHtml = `
 <p>These are required for the Service to work. They handle login, security, and core functionality, and they remember basic choices you make, such as language or display settings. You cannot turn these off through our cookie settings, and the Service will not work properly without them.</p>
 <p>Examples: session and authentication cookies, load-balancing, fraud prevention, and settings that remember your preferences.</p>
 <h3>3.2 Analytics cookies</h3>
-<p>These help us understand which pages and playbooks are popular, how people move through the Service, and where we can improve. We use providers such as Google Analytics.</p>
+<p>These help us understand which pages and playbooks are popular, how people move through the Service, and where we can improve. We use Google Analytics and PostHog. We set these cookies only if you accept them. If you decline, or have not chosen yet, we still count visits without cookies: nothing is stored on your device, and visits cannot be linked from one day to the next.</p>
 <h3>3.3 Affiliate and referral cookies</h3>
 <p>When you click a link to a third-party software tool, an affiliate cookie may record that the visit came from StackHub so that any resulting sign-up or purchase is credited to us. These may be set by our affiliate partners or networks.</p>
 <h3>3.4 Marketing cookies</h3>
@@ -84,6 +84,13 @@ export const cookiesHtml = `
 <td>Analytics</td>
 <td>Measures usage</td>
 <td>24 months</td>
+</tr>
+<tr>
+<td>ph_*_posthog</td>
+<td>PostHog</td>
+<td>Analytics</td>
+<td>Measures usage (with consent)</td>
+<td>12 months</td>
 </tr>
 <tr>
 <td>aff_ref</td>

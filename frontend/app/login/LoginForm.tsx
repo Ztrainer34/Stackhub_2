@@ -61,13 +61,15 @@ export default function LoginForm({ onHideTitle }: LoginFormProps) {
         <button
           type="button"
           onClick={() => openEmailAuth("signup")}
-          className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+          className="font-medium text-foreground underline underline-offset-4 transition-colors hover:text-muted-foreground"
         >
           Sign up
         </button>
       </div>
 
-      <div className="text-balance text-center text-xs text-muted-foreground [&_a]:underline [&_a]:underline-offset-4 [&_a]:hover:text-primary">
+      {/* [&_a:hover], not [&_a]:hover: the latter hovers the wrapper, so
+          both links changed colour together. */}
+      <div className="text-balance text-center text-xs text-muted-foreground [&_a]:underline [&_a]:underline-offset-4 [&_a]:transition-colors [&_a:hover]:text-foreground">
         By continuing, you agree to our <Link href="/terms">Terms of Service</Link> and{" "}
         <Link href="/privacy">Privacy Policy</Link>.
       </div>
