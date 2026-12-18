@@ -116,10 +116,14 @@ export function OnboardingModal() {
   // The inner column keeps the content readable on wide monitors.
   const column = step === "username" ? "max-w-md" : "max-w-4xl";
 
+  // Pinned to the bottom so the long lists never push the buttons off a phone screen.
+  const actionBar =
+    "sticky bottom-0 flex gap-2 bg-background pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]";
+
   return (
     <Dialog open={needsOnboarding || flowActive} onOpenChange={() => {}}>
       <DialogContent
-        className="[&>button]:hidden w-screen h-screen max-w-none rounded-none border-0
+        className="[&>button]:hidden w-screen h-[100dvh] max-w-none rounded-none border-0
                    p-0 sm:rounded-none translate-x-0 translate-y-0 left-0 top-0
                    overflow-y-auto"
       >
@@ -200,7 +204,7 @@ export function OnboardingModal() {
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className={`${actionBar} justify-end`}>
               <Button variant="ghost" onClick={() => setStep("stack")}>
                 Skip
               </Button>
@@ -248,7 +252,7 @@ export function OnboardingModal() {
               </div>
             )}
 
-            <div className="flex flex-col justify-end gap-2 pt-2 sm:flex-row">
+            <div className={`${actionBar} flex-col justify-end sm:flex-row`}>
               {/* No dedicated "add tools" screen yet — send them to the browse page. */}
               <Button
                 variant="outline"

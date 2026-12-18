@@ -209,8 +209,9 @@ export async function getPostWithRedirectInfo(
   return (await resp.json()) as PostResponse;
 }
 
-export async function getPostContent(postId: string): Promise<string | null> {
-  const resp = await fetchApi(apiPath`/post/${postId}/content`);
+export async function getPostContent(postId: string, supabaseClient: SupabaseClient): Promise<string | null> {
+  // Signed in: the API hides an unpublished post's content from everyone but its author.
+  const resp = await fetchApiAuthenticated(supabaseClient, apiPath`/post/${postId}/content`);
 
   // Special no-content status
   if (resp.status === 204) return null;

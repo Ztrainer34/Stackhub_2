@@ -395,6 +395,13 @@ export default function Editor({
     }
   }, [isMobile, mobileView])
 
+  const actions = (
+    <>
+      <Button disabled={saving} onClick={() => persist("save")}>Save draft</Button>
+      <Button disabled={saving} onClick={() => persist("publish")}>{post.is_published ? "Publish changes" : "Publish"}</Button>
+    </>
+  )
+
   return (
     <div className="simple-editor-wrapper">
       <EditorContext.Provider value={{ editor }}>
@@ -420,9 +427,14 @@ export default function Editor({
               onBack={() => setMobileView("main")}
             />
           )}
-          <Button disabled={saving} onClick={() => persist("save")}>Save draft</Button>
-          <Button disabled={saving} onClick={() => persist("publish")}>{post.is_published ? "Publish changes" : "Publish"}</Button>
+          <div className="hidden lg:contents">{actions}</div>
         </Toolbar>
+
+        {/* The toolbar scrolls sideways on narrow screens, which would hide these.
+            Above 480px it is stuck to the top, so this row sits under it. */}
+        <div className="sticky top-11 z-[9] flex justify-end gap-2 border-b bg-background px-4 py-2 max-[480px]:top-0 lg:hidden">
+          {actions}
+        </div>
 
         <div className="simple-editor-title">
           <DetailLabel htmlFor="post-title">Title</DetailLabel>
